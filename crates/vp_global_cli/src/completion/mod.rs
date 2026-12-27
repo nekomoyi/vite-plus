@@ -11,6 +11,7 @@ use shells::ShellDialect;
 use std::{env, fs, path::PathBuf, process::ExitCode};
 use vp_shared::{EnvConfig, output::print_stdout};
 
+pub(crate) use shells::nu::render_installed_hook as render_installed_nu_hook;
 #[cfg(unix)]
 pub(crate) use vitest::first_test_word;
 #[cfg(all(test, unix))]

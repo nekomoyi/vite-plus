@@ -26,7 +26,7 @@ for index in [0 1 2] {
   }
 }
 
-# `buffer` includes the earlier commands. Without the `vpr` translation, fish completes file names.
+# `place.command` must exclude earlier commands in the buffer.
 for index in [4 5] {
   if ($completions | get $index) != ($completions | get 3) {
     error make { msg: $"`($lines | get $index)` completed differently from `vpr `, got: ($completions | get $index)" }
@@ -35,8 +35,7 @@ for index in [4 5] {
 
 # Nushell 0.115 and earlier pass the current command and the cursor position by position.
 # CI has only a newer Nushell, so call the completers in that form directly.
-# An empty command makes fish list every command, which also includes `env`, so compare
-# each result with the completion of the same line above.
+# Compare each result with the completion of the same line above.
 let legacy_script = "source env.nu
 [
   (nu-complete vp 'vp en' 5 | get value)

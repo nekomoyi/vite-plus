@@ -160,7 +160,7 @@ VP_COMPLETE=fish command vp 2>/dev/null | builtin source
 
 ## `vpt print-file home/env.nu`
 
-Nushell wrapper and vpr completion keep global -C before env use/run
+Nushell wrapper and native completion for vp and vpr
 
 ```
 # Vite+ environment setup (https://viteplus.dev)
@@ -203,56 +203,40 @@ def --env --wrapped vp [...args: string@"nu-complete vp"] {
     }
 }
 
-# Shell completion for nushell (delegates to fish completions dynamically)
-# Nushell 0.116+ binds `buffer` and `place` by name: `buffer` is the whole line up to the cursor,
-# and `place.command` is the words of the current command up to the cursor. Older releases pass
-# the current command in `buffer` and the cursor position in `place`. See "Unified custom
-# completions" in https://www.nushell.sh/blog/2026-09-26-nushell_v0_116_0.html#unified-custom-completions
-# `place` is `any` because it is an int or a record. `oneof<int, record>` needs Nushell 0.105+,
-# and every Nushell release must parse the legacy env.nu.
-def "nu-complete vp current-command" [buffer: string, place: any] {
-    if (($place | %describe) starts-with "record") { $place.command | %str join ' ' } else { $buffer }
-}
-# Fish gets the command as an argument, so quotes in it cannot end a fish string.
-# Without fish, return null so Nushell falls back to file completion. Nushell 0.116+ shows no
-# suggestions when a parameter completer fails (#3272).
-# Do not use `from tsv`: Nushell before 0.118 changes `22.10` to `22.1`, and Nushell 0.118
-# deprecates the flag that prevents this (#4020). `split column` always keeps strings.
-def "nu-complete vp fish" [command: string] {
-    if (%which fish | %is-empty) { return null }
-    let fish_script = 'VP_COMPLETE=fish command vp | source; complete --do-complete=$argv[1]'
-    ^fish --command $fish_script $command | %lines | %split column "\t" value description | %update value {|row|
-        let value = $row.value
-        let need_quote = ['\' ',' '[' ']' '(' ')' ' ' '\t' "'" '"' "`"] | %any {$in in $value}
-        if ($need_quote and ($value | %path exists)) {
-            let expanded_path = if ($value starts-with ~) {$value | %path expand --no-symlink} else {$value}
-            $'"($expanded_path | %str replace --all "\"" "\\\"")"'
-        } else {$value}
-    }
-}
+# Nu 0.116 binds buffer and place by name. Older versions pass an integer cursor.
 def "nu-complete vp" [buffer: string, place: any] {
-    nu-complete vp fish (nu-complete vp current-command $buffer $place)
-}
-# Completion logic for vpr (translates context to 'vp run ...')
-def "nu-complete vpr" [buffer: string, place: any] {
-    let context = nu-complete vp current-command $buffer $place
-    let modified_context = if ($context =~ '^vpr(?<cwd>\s+-C\s+(?:"[^"]*"|\x27[^\x27]*\x27|\S+))\s') {
-        $context | %str replace -r '^vpr(?<cwd>\s+-C\s+(?:"[^"]*"|\x27[^\x27]*\x27|\S+))\s' 'vp$cwd run '
-    } else if ($context =~ '^vpr(?<cwd>\s+-C=?(?:"[^"]*"|\x27[^\x27]*\x27|\S+))\s') {
-        $context | %str replace -r '^vpr(?<cwd>\s+-C=?(?:"[^"]*"|\x27[^\x27]*\x27|\S+))\s' 'vp$cwd run '
-    } else if ($context =~ '^vpr\s+-C') {
-        $context | %str replace -r '^vpr' 'vp'
+    let bin = ("<workspace>/home/bin/vp" | %path expand --no-symlink)
+    if not ($bin | %path exists) { return null }
+    let modern = (($place | %describe) starts-with "record")
+    let result = if $modern {
+        let words = if $place.target.start == $place.target.end and ($place.command | %last) != "" {
+            $place.command | %append ""
+        } else { $place.command }
+        let index = (($words | %length) - 1 | %into string)
+        %with-env { VP_COMPLETE: "nu", _VP_COMPLETE_INDEX: $index } {
+            try { ^$bin -- ...$words | %complete }
+        }
     } else {
-        $context | %str replace -r '^vpr' 'vp run'
+        %with-env { VP_COMPLETE: "nu", COMP_LINE: $buffer, COMP_POINT: ($place | %into string) } {
+            try { ^$bin -- | %complete }
+        }
     }
-    nu-complete vp fish $modified_context
+    if $result == null or $result.exit_code != 0 or ($result.stdout | %is-empty) { return null }
+    let items = ($result.stdout | %from json)
+    if $modern {
+        { options: { sort: false, filter: false }, completions: $items }
+    } else { $items }
 }
-export extern "vpr" [...args: string@"nu-complete vpr"]
+
+def "nu-complete vpr" [buffer: string, place: any] {
+    nu-complete vp $buffer $place
+}
+export extern vpr [...args: string@"nu-complete vpr"]
 ```
 
 ## `vpt print-file home/env.ps1`
 
-PowerShell activation aliases the wrapper and keeps global -C in vpr completion
+PowerShell activation aliases the wrapper and registers native completion
 
 ```
 # Vite+ environment setup (https://viteplus.dev)
@@ -269,39 +253,18 @@ $env:PATH = @(
 # A plain function returns $? = $true even when its native command fails.
 Set-Alias vp (Join-Path $PSScriptRoot "vp.ps1")
 
-# Dynamic shell completion for PowerShell
-$env:VP_COMPLETE = "powershell"
-& (Join-Path $__vp_bin "vp") | Out-String | Invoke-Expression
-Remove-Item Env:\VP_COMPLETE -ErrorAction SilentlyContinue
-
-$__vpr_comp = {
-    param($wordToComplete, $commandAst, $cursorPosition)
-    $prev = $env:VP_COMPLETE
-    $env:VP_COMPLETE = "powershell"
-    $commandLine = $commandAst.Extent.Text
-    $args = $commandLine.Substring(0, [math]::Min($cursorPosition, $commandLine.Length))
-    if ($args -match '^(vpr\.exe|vpr)\b(\s+-C\s+(?:"[^"]*"|''[^'']*''|\S+))\s') {
-        $args = $args -replace '^(vpr\.exe|vpr)\b(\s+-C\s+(?:"[^"]*"|''[^'']*''|\S+))\s', 'vp$2 run '
-    } elseif ($args -match '^(vpr\.exe|vpr)\b(\s+-C=?(?:"[^"]*"|''[^'']*''|\S+))\s') {
-        $args = $args -replace '^(vpr\.exe|vpr)\b(\s+-C=?(?:"[^"]*"|''[^'']*''|\S+))\s', 'vp$2 run '
-    } elseif ($args -match '^(vpr\.exe|vpr)\b\s+-C') {
-        $args = $args -replace '^(vpr\.exe|vpr)\b', 'vp'
-    } else {
-        $args = $args -replace '^(vpr\.exe|vpr)\b', 'vp run'
+# Register native completion without leaking changes into the caller.
+$__vp_exe = Join-Path $__vp_bin 'vp'
+$__vp_previous = $env:VP_COMPLETE, $global:LASTEXITCODE
+try {
+    $env:VP_COMPLETE = 'powershell'
+    if ([IO.File]::Exists($__vp_exe)) {
+        $__vp_hook = & $__vp_exe 2>$null | Out-String
+        if ($__vp_hook) { Invoke-Expression $__vp_hook }
     }
-    if ($wordToComplete -eq "") { $args += " ''" }
-    $results = Invoke-Expression @"
-& (Join-Path $__vp_bin 'vp') -- $args
-"@;
-    if ($prev) { $env:VP_COMPLETE = $prev } else { Remove-Item Env:\VP_COMPLETE }
-    $results | ForEach-Object {
-        $split = $_.Split("`t")
-        $cmd = $split[0];
-        if ($split.Length -eq 2) { $help = $split[1] } else { $help = $split[0] }
-        [System.Management.Automation.CompletionResult]::new($cmd, $cmd, 'ParameterValue', $help)
-    }
+} finally {
+    $env:VP_COMPLETE, $global:LASTEXITCODE = $__vp_previous
 }
-Register-ArgumentCompleter -Native -CommandName vpr -ScriptBlock $__vpr_comp
 ```
 
 ## `vpt print-file home/vp.ps1`

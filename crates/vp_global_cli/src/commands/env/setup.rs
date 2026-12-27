@@ -109,6 +109,15 @@ impl NuSyntax {
     }
 }
 
+/// Standalone registration cannot spawn Nu to probe its version during completion.
+pub(crate) fn nu_completion_prefix() -> &'static str {
+    vp_shared::EnvConfig::get()
+        .nu_version
+        .as_deref()
+        .map_or(NuSyntax::Legacy, NuSyntax::for_version)
+        .builtin_prefix()
+}
+
 impl EnvShell {
     /// File name written under `<CONFIG>/` for this shell's setup script.
     const fn env_file_name(self) -> &'static str {
@@ -853,8 +862,6 @@ const ENV_TEMPLATE_POSIX: &str = include_str!("setup/posix.sh");
 const ENV_TEMPLATE_FISH: &str = include_str!("setup/fish.fish");
 
 // Nushell env file with vp wrapper function.
-// Completions delegate to Fish dynamically (VP_COMPLETE=fish) because clap_complete_nushell
-// generates multiple rest params (e.g. for `vp install`), which Nushell does not support.
 // Every shadowable built-in carries the `%` sigil: Nushell resolves names at parse time, and
 // env.nu is parsed after the user's config, so a user `def update []` would otherwise replace
 // the built-in and stop Nushell at startup. `NuSyntax::Legacy` strips the sigils.
@@ -959,7 +966,18 @@ pub(crate) fn escape_nu_double_quoted_string(value: &str) -> String {
 
 /// Escape a value for a PowerShell single-quoted string.
 pub(crate) fn escape_powershell_single_quoted_string(value: &str) -> String {
-    value.replace('\'', "''")
+    let mut escaped = String::with_capacity(value.len());
+    for ch in value.chars() {
+        if is_powershell_single_quote(ch) {
+            escaped.push(ch);
+        }
+        escaped.push(ch);
+    }
+    escaped
+}
+
+pub(crate) fn is_powershell_single_quote(ch: char) -> bool {
+    matches!(ch, '\'' | '‘' | '’' | '‚' | '‛')
 }
 
 /// Render export lines for the persisted layout values in
@@ -1066,12 +1084,21 @@ fn render_env_content(
                 )
                 .replace("__ENV_EXPORTS__", &dir_envs)
                 .replace("__VP_BIN__", &bin_path_ref_nu)
+                .replace(
+                    "__VP_COMPLETION__",
+                    crate::completion::render_installed_nu_hook(
+                        nu_syntax.builtin_prefix(),
+                        &bin_path_ref_nu,
+                    )
+                    .trim_end(),
+                )
         }
         EnvShell::Powershell => {
             // PowerShell uses the actual absolute path (not $HOME-relative)
             let bin_path_win =
                 escape_powershell_single_quoted_string(&dirs.bin.as_path().display().to_string());
             ENV_TEMPLATE_PS1
+                .replace("__VP_BINARY_NAME__", vp_shared::VP_BINARY_NAME)
                 .replace(
                     "__VP_FALLBACK_BIN_WIN__",
                     &escape_powershell_single_quoted_string(&dirs.fallback_bin().to_string()),
@@ -1654,24 +1681,15 @@ mod tests {
             |_| {
                 let config = vp_shared::EnvConfig::get();
                 let sigil = render_env_content(EnvShell::Nu, &config, NuSyntax::BuiltinSigil);
-                assert!(sigil.contains("| %update value {|row|"), "got: {sigil}");
                 assert!(sigil.contains(r#"("/tmp/vp%home" | %path expand"#), "got: {sigil}");
-                assert!(sigil.contains("^fish --command"), "got: {sigil}");
-                // Completers must not cause the Nushell 0.116 positional-input warning (#3127).
+                assert!(sigil.contains("| %from json"));
+                assert!(!sigil.contains("^fish"));
+                // Nu 0.116 binds these inputs by name (#3127).
                 assert!(sigil.contains(r#"def "nu-complete vp" [buffer: string, place: any]"#));
                 assert!(sigil.contains(r#"def "nu-complete vpr" [buffer: string, place: any]"#));
-                assert!(!sigil.contains("[context"), "got: {sigil}");
-                // `--no-infer` causes a deprecation warning in Nushell 0.118 (#4020).
-                assert!(!sigil.contains("--no-infer"), "got: {sigil}");
-                assert!(sigil.contains(r#"| %lines | %split column "\t" value"#), "got: {sigil}");
-
                 let legacy = render_env_content(EnvShell::Nu, &config, NuSyntax::Legacy);
-                assert!(legacy.contains("| update value {|row|"), "got: {legacy}");
-                assert!(legacy.contains("^fish --command"), "got: {legacy}");
-                // CI runs only a newer Nushell, so check the legacy fish guard here (#3272).
-                assert!(legacy.contains("if (which fish | is-empty) { return null }"));
-                // `split column --number` needs Nushell 0.98+, so do not use it here (#4020).
-                assert!(legacy.contains(r#"| lines | split column "\t" value"#), "got: {legacy}");
+                assert!(legacy.contains("| from json"));
+                assert!(legacy.contains("COMP_LINE: $buffer"));
                 assert_eq!(
                     legacy.replace("/tmp/vp%home", "").matches('%').count(),
                     0,
@@ -1703,8 +1721,8 @@ mod tests {
             "env.nu should set VP_ENV_USE_EVAL_ENABLE"
         );
         assert!(
-            nu_content.contains("VP_COMPLETE=fish"),
-            "env.nu should use dynamic Fish completion delegation"
+            nu_content.contains(r#"VP_COMPLETE: "nu""#),
+            "env.nu should invoke native completion"
         );
         assert!(nu_content.contains("load-env"), "env.nu should use load-env to apply exports");
     })
@@ -2525,16 +2543,13 @@ mod tests {
                     "env.fish file should contain completion for fish"
                 );
                 assert!(
-                    ps1_content.contains("VP_COMPLETE = \"powershell\""),
+                    ps1_content.contains("VP_COMPLETE = 'powershell'"),
                     "env.ps1 file should contain completion for PowerShell"
                 );
 
                 assert!(!env_content.contains("_vpr_complete"));
                 assert!(!fish_content.contains("__vpr_complete"));
-                assert!(
-                    ps1_content.contains("Register-ArgumentCompleter -Native -CommandName vpr"),
-                    "env.ps1 should have vpr completion"
-                );
+                assert!(ps1_content.contains("$global:LASTEXITCODE = $__vp_previous"));
             },
         )
         .await;
@@ -2552,10 +2567,10 @@ mod tests {
                 render_env_content(EnvShell::Powershell, &config, NuSyntax::BuiltinSigil);
 
             assert!(posix_content.contains("VP_COMPLETE=zsh command vp"));
-            assert!(nu_content.contains(r#"-C=?(?:"[^"]*"|\x27[^\x27]*\x27|\S+)"#));
+            assert!(nu_content.contains("$place.command"));
             assert!(VP_WRAPPER_PS1.contains(r#""$($args[0])" -like "-C?*""#));
             assert!(!VP_WRAPPER_PS1.contains("$args[0].StartsWith"));
-            assert!(ps1_content.contains(r#"-C=?(?:"[^"]*"|''[^'']*''|\S+)"#));
+            assert!(ps1_content.contains("& $__vp_exe"));
         });
     }
 
