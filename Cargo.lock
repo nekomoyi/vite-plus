@@ -8555,6 +8555,7 @@ name = "vp_shared"
 version = "0.0.0"
 dependencies = [
  "base64-simd",
+ "clap",
  "console",
  "cow-utils",
  "directories",

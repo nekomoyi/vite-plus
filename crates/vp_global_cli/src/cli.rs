@@ -3,15 +3,15 @@
 //! This module defines the CLI structure using clap and routes commands
 //! to their appropriate handlers.
 
-use std::{collections::HashSet, ffi::OsStr, process::ExitStatus};
+use std::{collections::HashSet, process::ExitStatus};
 
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
-use clap_complete::{ArgValueCandidates, ArgValueCompleter};
+use clap_complete::ArgValueCandidates;
 use console::style;
 use dialoguer::{Confirm, theme::ColorfulTheme};
 use vp_cli_help::error::format_command_args;
 use vp_pm_cli::{ManagedGlobalCommand, PackageManagerCommand};
-use vp_shared::output;
+use vp_shared::{completion_metadata::CommandOwnership, output};
 use vt_path::AbsolutePathBuf;
 
 use crate::{
@@ -87,6 +87,7 @@ pub enum Commands {
     // =========================================================================
     /// Create a new project from a template (delegates to JS)
     #[command(disable_help_flag = true)]
+    #[command(add = CommandOwnership::Delegated)]
     Create {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
@@ -94,6 +95,7 @@ pub enum Commands {
 
     /// Migrate an existing project to Vite+ (delegates to JS)
     #[command(disable_help_flag = true)]
+    #[command(add = CommandOwnership::Delegated)]
     Migrate {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
@@ -108,6 +110,7 @@ pub enum Commands {
 
     /// In-repo configuration (hooks, agent integration)
     #[command(disable_help_flag = true)]
+    #[command(add = CommandOwnership::Delegated)]
     Config {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
@@ -115,6 +118,7 @@ pub enum Commands {
 
     /// Manage the Vite+ Git hook dispatcher
     #[command(disable_help_flag = true)]
+    #[command(add = CommandOwnership::Delegated)]
     Hooks {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
@@ -122,6 +126,7 @@ pub enum Commands {
 
     /// Run vite-staged on Git staged files
     #[command(disable_help_flag = true, name = "staged")]
+    #[command(add = CommandOwnership::Delegated)]
     Staged {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
@@ -132,6 +137,7 @@ pub enum Commands {
     // =========================================================================
     /// Run the development server
     #[command(disable_help_flag = true)]
+    #[command(add = CommandOwnership::ExternalTool)]
     Dev {
         /// Additional arguments
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
@@ -140,6 +146,7 @@ pub enum Commands {
 
     /// Build application
     #[command(disable_help_flag = true)]
+    #[command(add = CommandOwnership::ExternalTool)]
     Build {
         /// Additional arguments
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
@@ -156,6 +163,7 @@ pub enum Commands {
 
     /// Lint code
     #[command(disable_help_flag = true)]
+    #[command(add = CommandOwnership::ExternalTool)]
     Lint {
         /// Additional arguments
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
@@ -164,6 +172,7 @@ pub enum Commands {
 
     /// Format code
     #[command(disable_help_flag = true, visible_alias = "format")]
+    #[command(add = CommandOwnership::ExternalTool)]
     Fmt {
         /// Additional arguments
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
@@ -172,6 +181,7 @@ pub enum Commands {
 
     /// Run format, lint, and type checks
     #[command(disable_help_flag = true)]
+    #[command(add = CommandOwnership::Delegated)]
     Check {
         /// Additional arguments
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
@@ -180,6 +190,7 @@ pub enum Commands {
 
     /// Build library
     #[command(disable_help_flag = true)]
+    #[command(add = CommandOwnership::ExternalTool)]
     Pack {
         /// Additional arguments
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
@@ -188,14 +199,16 @@ pub enum Commands {
 
     /// Run tasks
     #[command(disable_help_flag = true)]
+    #[command(add = CommandOwnership::Delegated)]
     Run {
         /// Additional arguments
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true, add = ArgValueCompleter::new(crate::completion::tasks::complete))]
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
 
     /// Execute a command from local node_modules/.bin
     #[command(disable_help_flag = true)]
+    #[command(add = CommandOwnership::Delegated)]
     Exec {
         /// Additional arguments
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
@@ -204,6 +217,7 @@ pub enum Commands {
 
     /// Preview production build
     #[command(disable_help_flag = true)]
+    #[command(add = CommandOwnership::ExternalTool)]
     Preview {
         /// Additional arguments
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
@@ -212,6 +226,7 @@ pub enum Commands {
 
     /// Manage the task cache
     #[command(disable_help_flag = true)]
+    #[command(add = CommandOwnership::Delegated)]
     Cache {
         /// Additional arguments
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
@@ -234,6 +249,7 @@ pub enum Commands {
     },
 
     /// Manage Node.js and package-manager environments
+    #[command(add = CommandOwnership::GlobalOnly)]
     Env(EnvArgs),
 
     // =========================================================================
@@ -241,6 +257,7 @@ pub enum Commands {
     // =========================================================================
     /// Update vp itself to the latest version
     #[command(name = "upgrade")]
+    #[command(add = CommandOwnership::GlobalOnly)]
     Upgrade {
         /// Target version (e.g., "0.2.0"). Defaults to latest.
         version: Option<String>,
@@ -275,6 +292,7 @@ pub enum Commands {
     },
 
     /// Remove vp and all related data
+    #[command(add = CommandOwnership::GlobalOnly)]
     Implode {
         /// Skip confirmation prompt
         #[arg(long, short = 'y')]
@@ -1404,36 +1422,8 @@ fn maybe_print_runtime_header(command: &str, args: &[String], show_header: bool)
     print_runtime_header(show_header);
 }
 
-fn sanitize_subcommand_aliases_for_completion(cmd: &mut clap::Command) {
-    for subcmd in cmd.get_subcommands_mut() {
-        if subcmd.get_visible_aliases().next().is_some() {
-            let aliases: Vec<String> = subcmd.get_all_aliases().map(str::to_string).collect();
-            // Clear aliases and re-add them as hidden.
-            *subcmd = std::mem::take(subcmd).alias(None::<&str>).aliases(aliases);
-        }
-        sanitize_subcommand_aliases_for_completion(subcmd);
-    }
-}
-
-/// Build a completion command with hidden aliases so clap_complete's ID-based
-/// deduplication preserves canonical names.
-pub fn command_for_completion() -> clap::Command {
-    let mut cmd = Args::command();
-    sanitize_subcommand_aliases_for_completion(&mut cmd);
-    cmd
-}
-
-/// Build the completion command for a request whose `-C` directory does not
-/// exist. The task completer would list the tasks of the invocation directory,
-/// where the completed command never runs, so it offers none.
-pub fn command_for_completion_without_tasks() -> clap::Command {
-    command_for_completion().mut_subcommand("run", |run| {
-        run.mut_arg("args", |args| args.add(ArgValueCompleter::new(no_task_completions)))
-    })
-}
-
-fn no_task_completions(_current: &OsStr) -> Vec<clap_complete::CompletionCandidate> {
-    Vec::new()
+pub(crate) fn raw_command_for_completion() -> clap::Command {
+    Args::command()
 }
 
 /// Build a clap Command with custom help formatting matching the JS CLI output.
@@ -1497,39 +1487,8 @@ mod tests {
     }
 
     #[test]
-    fn command_for_completion_preserves_canonical_subcommands() {
-        let mut cmd = super::command_for_completion();
-        for (parent, alias, name) in [
-            (None, "i", "install"),
-            (None, "up", "update"),
-            (None, "rm", "remove"),
-            (None, "un", "remove"),
-            (None, "uninstall", "remove"),
-            (Some("pm"), "ls", "list"),
-        ] {
-            let cmd = match parent {
-                Some(name) => cmd.find_subcommand_mut(name).unwrap(),
-                None => &mut cmd,
-            };
-            let candidates =
-                clap_complete::engine::complete(cmd, vec!["vp".into(), "".into()], 1, None)
-                    .unwrap();
-
-            assert!(
-                candidates.iter().any(|c| c.get_value() == name),
-                "missing {name}: {candidates:?}"
-            );
-            assert!(
-                !candidates.iter().any(|c| c.get_value() == alias),
-                "alias {alias} should be hidden from candidates: {candidates:?}"
-            );
-            assert_eq!(cmd.find_subcommand(alias).unwrap().get_name(), name);
-        }
-    }
-
-    #[test]
     fn list_remote_sort_completions_describe_both_directions() {
-        let mut cmd = super::command_for_completion();
+        let mut cmd = super::raw_command_for_completion();
         let args = ["vp", "env", "list-remote", "--sort", ""].map(Into::into);
         let candidates = clap_complete::engine::complete(&mut cmd, args.into(), 4, None).unwrap();
 

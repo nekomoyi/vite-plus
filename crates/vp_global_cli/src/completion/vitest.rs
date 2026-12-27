@@ -1,7 +1,5 @@
-//! Read-only task and Vitest completion. Never execute project code for suggestions.
+//! Read-only Vitest completion. Never execute project code for suggestions.
 #![warn(clippy::print_stdout, clippy::print_stderr)]
-
-pub(crate) mod tasks;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -49,57 +47,6 @@ struct Metadata {
     commands: Vec<CommandMetadata>,
 }
 
-/// Decode the existing CompleteEnv transport, preserving the cursor's empty word.
-/// Bash/Zsh provide an index; Fish/PowerShell already pass words up to the cursor.
-pub(crate) fn request_words(args: &[String], index: Option<usize>) -> Option<Vec<String>> {
-    if args.get(1)?.as_str() != "--" {
-        return None;
-    }
-    let mut words = args[2..].to_vec();
-    if words.is_empty() {
-        return None;
-    }
-    if let Some(index) = index {
-        if index > words.len() {
-            return None;
-        }
-        if index == words.len() {
-            words.push(String::new());
-        }
-        words.truncate(index + 1);
-    }
-    Some(words)
-}
-
-/// Spell a leading `-C <dir>` value as `./<dir>` when it names a subcommand.
-///
-/// clap_complete's engine looks up subcommand names before it gives a word to
-/// a pending option, so `vp -C dev run <TAB>` completes inside `vp dev`.
-/// `./dev` matches no subcommand and keeps the word count that the cursor
-/// index depends on. The value is not read again: the `-C` peek has already
-/// run. `args` is the raw `[exe, "--", words...]` request, and `words` ends at
-/// the cursor, so a cursor on the value leaves it unchanged. Remove this when
-/// clap_complete gives the value to the option first, like clap's parser.
-pub(crate) fn qualify_chdir_value(args: &mut [String], words: &[String], root: &Command) {
-    if words.len() > 3
-        && words[1] == "-C"
-        && root.find_subcommand(&words[2]).is_some()
-        && let Some(value) = args.get_mut(4)
-    {
-        value.insert_str(0, "./");
-    }
-}
-
-/// Only the leading global -C grammar belongs to the launcher.
-pub(crate) fn command_words(words: &[String]) -> Option<&[String]> {
-    let words = words.get(1..)?;
-    match words.first()?.as_str() {
-        "-C" => words.get(2..),
-        arg if arg.starts_with("-C") && arg.len() > 2 => words.get(1..),
-        _ => Some(words),
-    }
-}
-
 /// `scripts_dir` must be selected using the execution path's local-first rule.
 pub(crate) fn with_test_completion(
     root: Command,
@@ -107,8 +54,7 @@ pub(crate) fn with_test_completion(
     cwd: &Path,
     scripts_dir: &Path,
 ) -> Command {
-    let Some(args) = command_words(words).and_then(|words| words.strip_prefix(&["test".into()]))
-    else {
+    let Some(args) = words.get(2..).filter(|_| words[1] == "test") else {
         return root;
     };
     let Some(metadata) = read_metadata(scripts_dir, cwd) else {
@@ -401,5 +347,4 @@ fn option_command(
 }
 
 #[cfg(test)]
-#[path = "completion/tests.rs"]
 pub(crate) mod tests;

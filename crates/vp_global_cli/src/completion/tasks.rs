@@ -1,29 +1,16 @@
 //! Task suggestions must work before a user has agreed to run any project code.
 //! Read manifests and statically known tasks, never the task runner's output.
 
-use std::{collections::BTreeSet, ffi::OsStr};
+#![warn(clippy::print_stdout, clippy::print_stderr)]
 
-use clap_complete::CompletionCandidate;
+use std::collections::BTreeSet;
+
+use super::engine::{Candidate, CandidateKind};
 use serde_json::Value;
 use vp_static_config::{FieldValue, resolve_static_config_entries};
 use vt_path::AbsolutePath;
 use vt_str::Str;
 use vt_workspace::{discover_package_graph, package_graph::IndexedPackageGraph};
-
-pub(crate) fn complete(current: &OsStr) -> Vec<CompletionCandidate> {
-    // The launcher has already applied a leading -C for this request.
-    let Ok(cwd) = vt_path::current_dir() else { return Vec::new() };
-    candidates(&cwd, &task_prefix(current))
-}
-
-fn task_prefix(current: &OsStr) -> Str {
-    current
-        .to_string_lossy()
-        .replace("\\#", "#")
-        .replace("\\:", ":")
-        .trim_matches(['"', '\''])
-        .into()
-}
 
 // Only insert plain names. The completer supplies the '#' separator itself.
 fn valid_name(name: &str) -> bool {
@@ -43,14 +30,16 @@ fn is_static_command(value: &FieldValue) -> bool {
     }
 }
 
-fn candidates(cwd: &AbsolutePath, prefix: &str) -> Vec<CompletionCandidate> {
+pub(crate) fn candidates(cwd: &AbsolutePath, prefix: &str) -> Vec<Candidate> {
+    let prefix = prefix.replace("\\#", "#").replace("\\:", ":");
+    let prefix = prefix.trim_matches(['"', '\'']);
     let Ok(graph) = discover_package_graph(cwd) else { return Vec::new() };
     let indexed = IndexedPackageGraph::index(graph);
     let current = indexed.get_package_index_from_cwd(cwd);
     let graph = indexed.package_graph();
     let mut packages: Vec<_> = graph.node_indices().collect();
-    // Match the task list's package order and qualify only other packages.
-    packages.sort_unstable_by_key(|&idx| &graph[idx].package_json.name);
+    // List unqualified tasks first, then other packages by name.
+    packages.sort_unstable_by_key(|&idx| (Some(idx) != current, &graph[idx].package_json.name));
 
     let mut result = Vec::new();
     for idx in packages {
@@ -87,7 +76,11 @@ fn candidates(cwd: &AbsolutePath, prefix: &str) -> Vec<CompletionCandidate> {
         }
         for name in names {
             if valid_name(name) && name.starts_with(task_prefix) {
-                result.push(CompletionCandidate::new(format!("{qualifier}{name}")));
+                result.push(Candidate {
+                    value: format!("{qualifier}{name}"),
+                    description: None,
+                    kind: CandidateKind::Value,
+                });
             }
         }
     }
@@ -107,11 +100,11 @@ mod tests {
     }
 
     fn labels(cwd: &AbsolutePath, word: &str) -> Vec<String> {
-        candidates(cwd, &task_prefix(OsStr::new(word)))
+        candidates(cwd, word)
             .into_iter()
             .map(|candidate| {
-                assert!(candidate.get_help().is_none(), "never display a script's command");
-                candidate.get_value().to_str().unwrap().to_owned()
+                assert!(candidate.description.is_none(), "never display a script's command");
+                candidate.value
             })
             .collect()
     }
@@ -204,6 +197,19 @@ mod tests {
             .unwrap();
             assert_eq!(labels(cwd, ""), ["after", "explicit", "test"], "{unknown}");
         }
+    }
+
+    #[test]
+    fn lists_current_package_tasks_before_alphabetically_earlier_packages() {
+        let project = project_with_manifest(
+            r#"{"name":"z-app","workspaces":["apps/*"],"scripts":{"lint":"lint"}}"#,
+        );
+        let root = AbsolutePath::new(project.path()).unwrap();
+        let app = root.join("apps/a");
+        fs::create_dir_all(&app).unwrap();
+        fs::write(app.join("package.json"), r#"{"name":"@app/a","scripts":{"test":"test"}}"#)
+            .unwrap();
+        assert_eq!(labels(root, ""), ["lint", "@app/a#test"]);
     }
 
     #[test]

@@ -6,6 +6,7 @@
 
 //! Shared help documents and diagnostics for Vite+ command-line interfaces.
 
+pub mod completion_args;
 pub mod error;
 pub mod script_note;
 

@@ -8,6 +8,7 @@ publish = false
 rust-version.workspace = true
 
 [features]
+completion-clap = ["dep:clap"]
 # Test configuration helpers (`EnvConfig::with_vars`/`with_vars_async`/
 # `scoped`/`scoped_async`). Downstream crates enable this through
 # `[dev-dependencies]` so the helpers exist for their test builds but stay out
@@ -18,6 +19,7 @@ test-utils = ["dep:temp-env"]
 local-vite-plus = ["dep:oxc_resolver"]
 
 [dependencies]
+clap = { workspace = true, optional = true, features = ["unstable-ext"] }
 directories = { workspace = true }
 nix = { workspace = true, features = ["fs", "poll", "signal", "term"] }
 oxc_resolver = { workspace = true, optional = true }

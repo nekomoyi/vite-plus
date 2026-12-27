@@ -31,7 +31,6 @@ use std::{
     process::{ExitCode, ExitStatus},
 };
 
-use clap_complete::env::CompleteEnv;
 use console::style;
 use vp_cli_help::error::{
     extract_invalid_subcommand_details, extract_unknown_argument, format_command_args,
@@ -41,10 +40,7 @@ use vp_cli_help::error::{
 use vp_shared::{exit_code_from_status, output};
 
 pub use crate::cli::try_parse_args_from;
-use crate::cli::{
-    RenderOptions, command_for_completion, command_for_completion_without_tasks, raw_subcommand,
-    run_command, try_parse_args_from_with_options,
-};
+use crate::cli::{RenderOptions, raw_subcommand, run_command, try_parse_args_from_with_options};
 
 /// Parse a leading `-C <dir>` / `-C=<dir>` / `-C<dir>` at the start of the
 /// user arguments (argv without the binary name), mirroring clap's
@@ -66,7 +62,7 @@ pub(crate) fn parse_leading_chdir(user_args: &[String]) -> Option<(String, usize
 
 /// Apply `-C <dir>`: resolve against `cwd`, validate, and change the process
 /// cwd. Returns the resolved cwd, or the user-facing error message (not
-/// printed here: the completion peek must stay silent, and clap-path callers
+/// printed here: clap-path callers
 /// wrap it in their error type).
 ///
 /// This changes only the process cwd, never `PWD`. Mutating the environment is
@@ -427,72 +423,14 @@ async fn run() -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
-    let completion_enabled =
-        env::var_os("VP_COMPLETE").is_some_and(|shell| !shell.is_empty() && shell != "0");
-    if completion_enabled && let Some(code) = self_setup::complete_from_existing_install().await {
+    let mut args: Vec<String> = std::env::args().collect();
+    if completion::enabled()
+        && let Some(code) = self_setup::complete_from_existing_install().await
+    {
         return code;
     }
-
-    let mut args: Vec<String> = std::env::args().collect();
-
-    // Replace bash completion script to fix completion for items containing ':'
-    if env::var_os("VP_COMPLETE").is_some_and(|shell| shell == "bash") && args.len() == 1 {
-        vp_shared::output::print_stdout(format_args!(
-            "{}",
-            include_str!("../completion-register.bash")
-        ));
-        return ExitCode::SUCCESS;
-    }
-
-    // Handle shell completion
-    // A completion request returns before the normal `-C` handling below runs, so apply
-    // the target directory here too: cwd-sensitive completers (run tasks)
-    // should suggest from <dir>, where the completed command will run.
-    let completion_words = completion::request_words(
-        &args,
-        env::var("_CLAP_COMPLETE_INDEX").ok().and_then(|index| index.parse().ok()),
-    );
-    let mut completion_directory_valid = true;
-    if completion_enabled
-        && let Some(words) = &completion_words
-        && let Some((dir, _)) = parse_leading_chdir(&words[1..])
-        && let Ok(current) = vt_path::current_dir()
-    {
-        // Best-effort and silent: mid-typing values are often not (yet) dirs.
-        completion_directory_valid = apply_chdir(&current, &dir).is_ok();
-    }
-    if completion_enabled && let Some(words) = &completion_words {
-        // An enabled request always ends below, so normal commands never see this rewrite.
-        completion::qualify_chdir_value(&mut args, words, &command_for_completion());
-    }
-    let completion_cwd = vt_path::current_dir().ok();
-    if CompleteEnv::with_factory(|| {
-        if !completion_directory_valid {
-            return command_for_completion_without_tasks();
-        }
-        let root = command_for_completion();
-        let Some(words) = &completion_words else {
-            return root;
-        };
-        if completion::command_words(words).and_then(|words| words.first()).map(String::as_str)
-            != Some("test")
-        {
-            return root;
-        }
-        let Ok(cwd) = vt_path::current_dir() else {
-            return root;
-        };
-        let Ok(scripts) = js_executor::JsExecutor::new(None).resolve_project_scripts_dir(&cwd)
-        else {
-            return root;
-        };
-        completion::with_test_completion(root, words, cwd.as_path(), scripts.as_path())
-    })
-    .var("VP_COMPLETE")
-    .try_complete(&args, completion_cwd.as_ref().map(|cwd| cwd.as_path()))
-    .unwrap_or_else(|error| error.exit())
-    {
-        return ExitCode::SUCCESS;
+    if let Some(code) = completion::try_handle_completion(&args) {
+        return code;
     }
 
     // Completion requests must not trigger first-start installation or execute JavaScript.
