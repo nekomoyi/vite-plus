@@ -10,4 +10,4 @@ function __vp_complete
     builtin set -l current (builtin commandline -ct)
     VP_COMPLETE=fish _VP_FISH_RAW=$raw _VP_COMPLETE_INDEX=(builtin count $words) "$bin" -- $words "$current" 2>/dev/null
 end
-builtin complete -c vp -c vpr --keep-order --exclusive --arguments '(__vp_complete)'
+builtin complete -c vp -c vpr -c vpx --keep-order --exclusive --arguments '(__vp_complete)'

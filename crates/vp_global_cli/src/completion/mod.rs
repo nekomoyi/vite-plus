@@ -2,6 +2,7 @@
 
 mod engine;
 mod path;
+mod providers;
 mod request;
 mod shells;
 mod tasks;

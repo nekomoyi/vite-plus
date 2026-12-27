@@ -1,4 +1,5 @@
 use vp_pm_cli_macros::pm_args;
+use vp_shared::completion_metadata::CompletionProvider;
 
 use crate::resolution::{
     Bun, CommandBuilder, CommandResolution, Diagnostics, Npm, Pnpm, Resolve, Yarn,
@@ -41,6 +42,7 @@ pub struct RemoveArgs {
 
     /// Packages to remove
     #[arg(required = true)]
+    #[arg(add = CompletionProvider::Dependencies)]
     pub(crate) packages: Vec<String>,
 
     /// Additional arguments to pass through to the package manager

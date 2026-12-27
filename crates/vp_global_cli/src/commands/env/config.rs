@@ -35,6 +35,12 @@ pub struct VersionResolution {
     pub is_range: bool,
 }
 
+/// Installed versions in the same semantic order as `vp env list`.
+pub(crate) fn installed_node_versions() -> Vec<String> {
+    let dir = vp_js_runtime::JsRuntime::managed_dir(vp_js_runtime::JsRuntimeType::Node);
+    super::list::list_installed_versions(dir.as_path())
+}
+
 /// Get the bin directory path (`<BIN>`).
 pub fn get_bin_dir() -> Result<AbsolutePathBuf, Error> {
     Ok(vp_shared::EnvConfig::get().dirs.bin.clone())

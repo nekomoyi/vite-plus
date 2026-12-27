@@ -27,3 +27,4 @@ def "nu-complete vpr" [buffer: string, place: any] {
     nu-complete vp $buffer $place
 }
 export extern vpr [...args: string@"nu-complete vpr"]
+export extern vpx [...args: string@"nu-complete vp"]

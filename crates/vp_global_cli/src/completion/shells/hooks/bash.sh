@@ -18,7 +18,7 @@ _vp_complete() {
     return 0
 }
 if [[ "$(builtin type -t compopt 2>/dev/null)" == builtin ]]; then
-    complete -F _vp_complete vp vpr
+    complete -F _vp_complete vp vpr vpx
 else
-    complete -o nospace -F _vp_complete vp vpr
+    complete -o nospace -F _vp_complete vp vpr vpx
 fi

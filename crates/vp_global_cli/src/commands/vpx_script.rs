@@ -28,7 +28,8 @@ const SCRIPT_ENTRIES: &[&str] = &[PRELOAD_ENTRY, IMPORT_ENTRY];
 const WATCH_ENTRIES: &[&str] = &[PRELOAD_ENTRY, IMPORT_ENTRY, WATCH_ENTRY];
 
 /// Extensions that make a token a script.
-const SCRIPT_EXTENSIONS: &[&str] = &[".ts", ".mts", ".cts", ".tsx", ".js", ".mjs", ".cjs", ".jsx"];
+pub(crate) const SCRIPT_EXTENSIONS: &[&str] =
+    &[".ts", ".mts", ".cts", ".tsx", ".js", ".mjs", ".cjs", ".jsx"];
 
 /// A missing file with one of these is an error, never a package name.
 const TS_EXTENSIONS: &[&str] = &[".ts", ".mts", ".cts", ".tsx"];
@@ -166,6 +167,22 @@ fn takes_next_arg(name: &str, next: &str) -> bool {
     lists_option(NODE_OPTIONS_WITH_VALUE, name) || lists_option(WATCH_OPTIONS_WITH_VALUE, name)
 }
 
+pub(crate) fn without_entry(arg: &str) -> bool {
+    let name = arg.split_once('=').map_or(arg, |(name, _)| name);
+    lists_option(NODE_OPTIONS_WITHOUT_ENTRY, name)
+}
+
+/// Width of a leading Node.js or watcher option. A missing required
+/// value still counts, so completion can tell when the cursor is on it.
+pub(crate) fn option_width(arg: &str, next: Option<&str>) -> Option<usize> {
+    if arg == "--" || arg == "-" || !arg.starts_with('-') {
+        return None;
+    }
+    let separate = arg == "--tsconfig"
+        || (!arg.contains('=') && takes_next_arg(arg, next.unwrap_or_default()));
+    Some(if separate { 2 } else { 1 })
+}
+
 /// The option and its separate value as `--name=value` for the watcher, or `None` to keep
 /// them separate. The watcher has its own list of the options that take a value. When that
 /// list lacks an option, the watcher takes a separate value for the script and does not read
@@ -246,14 +263,14 @@ pub fn detect(
     let mut entry = true;
     let mut index = 0;
     while let Some(arg) = positional.get(index) {
-        if arg == "--" || arg == "-" || !arg.starts_with('-') {
+        let Some(width) = option_width(arg, positional.get(index + 1).map(String::as_str)) else {
             let script = if arg == "--" { positional.get(index + 1) } else { Some(arg) };
             if let Some(script) = script.filter(|_| entry) {
                 check_script_after_options(script, cwd)?;
             }
             script_args = &positional[index..];
             break;
-        }
+        };
         if arg == "--tsconfig" {
             tsconfig =
                 Some(positional.get(index + 1).ok_or(ScriptError::MissingTsconfigValue)?.clone());
@@ -272,10 +289,8 @@ pub fn detect(
         }
         let name = arg.split_once('=').map_or(arg.as_str(), |(name, _)| name);
         watch |= lists_option(&["--watch-path"], name);
-        entry &= !lists_option(NODE_OPTIONS_WITHOUT_ENTRY, name);
-        let separate_value = name.len() == arg.len()
-            && positional.get(index + 1).is_some_and(|value| takes_next_arg(name, value));
-        let end = index + if separate_value { 2 } else { 1 };
+        entry &= !without_entry(arg);
+        let end = (index + width).min(positional.len());
         options.push(&positional[index..end]);
         index = end;
     }
@@ -355,13 +370,13 @@ pub fn check_explicit_program(token: &str, cwd: &AbsolutePath) -> Result<(), Pro
 
 /// An executable mode bit; always true on Windows.
 #[cfg(unix)]
-fn is_executable(metadata: &std::fs::Metadata) -> bool {
+pub(crate) fn is_executable(metadata: &std::fs::Metadata) -> bool {
     use std::os::unix::fs::PermissionsExt;
     metadata.permissions().mode() & 0o111 != 0
 }
 
 #[cfg(not(unix))]
-fn is_executable(_metadata: &std::fs::Metadata) -> bool {
+pub(crate) fn is_executable(_metadata: &std::fs::Metadata) -> bool {
     true
 }
 

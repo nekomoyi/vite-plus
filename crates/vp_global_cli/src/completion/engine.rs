@@ -2,12 +2,18 @@
 
 use std::{ffi::OsStr, path::PathBuf};
 
-use clap::{Arg, Command, ValueHint};
+use clap::{Arg, Command, Subcommand, ValueHint};
 use clap_complete::{ArgValueCompleter, CompletionCandidate};
-use vp_cli_help::completion_args::{exec_completion_command, run_fallback_command};
+use vp_cli_help::completion_args::{
+    annotate_package_query, exec_completion_command, run_fallback_command,
+};
 use vp_shared::completion_metadata::{CommandOwnership, CompletionProvider};
 
-use super::{request::Request, tasks, vitest};
+use super::{
+    providers,
+    request::{EntryKind, Request},
+    tasks, vitest,
+};
 use crate::{cli, js_executor::JsExecutor};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,6 +36,7 @@ pub(super) struct Candidate {
 pub(super) enum PathMode {
     Any,
     DirsOnly,
+    FilesWithExtensions(&'static [&'static str]),
 }
 
 #[derive(Debug)]
@@ -48,7 +55,7 @@ pub(super) struct Response {
 }
 
 impl Response {
-    fn paths(&mut self, mode: PathMode, flag_prefix: &str) {
+    pub(super) fn paths(&mut self, mode: PathMode, flag_prefix: &str) {
         if self.effective_cwd.is_some() {
             self.path_request = Some(PathRequest { mode, flag_prefix: flag_prefix.into() });
         }
@@ -70,24 +77,48 @@ fn provider(id: &'static str) -> ArgValueCompleter {
     ArgValueCompleter::new(move |_: &OsStr| vec![CompletionCandidate::new("").id(Some(id.into()))])
 }
 
-fn path_hints(cmd: Command) -> Command {
-    cmd.mut_args(|arg| match arg.get_value_hint() {
-        _ if arg.get::<CompletionProvider>() == Some(&CompletionProvider::Tasks) => {
-            arg.add(provider("vp::tasks"))
-        }
-        ValueHint::DirPath => arg.add(provider("vp::dirs")),
-        ValueHint::FilePath | ValueHint::AnyPath => arg.add(provider("vp::paths")),
-        _ => arg,
+fn apply_arg_providers(cmd: Command) -> Command {
+    cmd.mut_args(|arg| {
+        let id = match arg.get::<CompletionProvider>() {
+            Some(CompletionProvider::Packages) => "vp::packages",
+            Some(CompletionProvider::Dependencies) => "vp::dependencies",
+            Some(CompletionProvider::Tasks) => "vp::tasks",
+            Some(CompletionProvider::Bins) => "vp::bins",
+            Some(CompletionProvider::EnvScopes) => "vp::scopes",
+            Some(CompletionProvider::EnvVersions) => "vp::versions",
+            None => match arg.get_value_hint() {
+                ValueHint::DirPath => "vp::dirs",
+                ValueHint::FilePath | ValueHint::AnyPath => "vp::paths",
+                _ => return arg,
+            },
+        };
+        arg.add(provider(id))
     })
-    .mut_subcommands(path_hints)
+    .mut_subcommands(apply_arg_providers)
+}
+
+// Only package-manager filters select packages. Vite uses --filter for debug logs.
+fn annotate_pm_filters(cmd: Command) -> Command {
+    annotate_package_query(cmd).mut_subcommands(annotate_pm_filters)
 }
 
 // clap_complete keeps interpreting flags after a trailing positional, even
 // when they belong to the child process. Parse only the completed words.
 fn forwarding(cmd: &Command, words: &[String]) -> bool {
-    let target = match cmd.get_name() {
-        "run" => "task",
-        "exec" => "bin",
+    let (cmd, words, target) = match cmd.get_name() {
+        "run" | "exec" => {
+            let Some(target) = cmd.get_positionals().find(|arg| arg.get_index() == Some(1)) else {
+                return false;
+            };
+            (cmd, words, target.get_id().as_str())
+        }
+        "env" if words.len() > 1 => {
+            let Some(child) = cmd.find_subcommand(&words[1]) else { return false };
+            if child.get_name() != "exec" {
+                return false;
+            }
+            (child, &words[1..], "command")
+        }
         _ => return false,
     };
     cmd.clone()
@@ -139,11 +170,16 @@ fn command(request: &Request) -> Command {
     {
         root = vitest::with_test_completion(root, &request.words, cwd.as_path(), scripts.as_path());
     }
-    // The launcher advertises ls at the top level. Keep pm ls parseable.
-    root = root.mut_subcommand("pm", |pm| {
-        pm.mut_subcommand("list", |list| list.alias(None::<&str>).alias("ls"))
+    let root = root.mut_subcommands(|cmd| {
+        if cmd.get_name() == "list"
+            || vp_pm_cli::PackageManagerCommand::has_subcommand(cmd.get_name())
+        {
+            annotate_pm_filters(cmd)
+        } else {
+            cmd
+        }
     });
-    path_hints(root)
+    apply_arg_providers(root)
 }
 
 pub(super) fn complete(request: &Request) -> Response {
@@ -153,6 +189,10 @@ pub(super) fn complete(request: &Request) -> Response {
     };
     if let Some(prefix) = request.chdir_prefix {
         response.paths(PathMode::DirsOnly, prefix);
+        return response;
+    }
+    if request.entry == EntryKind::Vpx {
+        providers::vpx(request, &mut response);
         return response;
     }
     let mut root = command(request);
@@ -191,6 +231,42 @@ pub(super) fn complete(request: &Request) -> Response {
         let description =
             result.get_help().and_then(|h| h.to_string().lines().next().map(str::to_owned));
         match result.get_id().map(String::as_str) {
+            Some("vp::packages") => {
+                if let Some(cwd) = request.cwd.get()
+                    && let Some(partial) = prefix.strip_prefix(value.as_ref())
+                {
+                    response.candidates.extend(providers::packages(cwd, partial, &value));
+                }
+            }
+            Some("vp::dependencies") => {
+                if !prefix.starts_with('-')
+                    && let Some(cwd) = request.cwd.get()
+                {
+                    response.candidates.extend(providers::dependencies(cwd, prefix));
+                }
+            }
+            Some("vp::bins") => {
+                if providers::explicit_path(prefix) {
+                    response.paths(PathMode::Any, "");
+                } else if !prefix.starts_with('-')
+                    && let Some(cwd) = request.cwd.get()
+                {
+                    response.candidates.extend(providers::binaries(cwd, prefix));
+                }
+            }
+            Some("vp::versions") => {
+                if !prefix.starts_with('-') && request.cwd.get().is_some() {
+                    response.candidates.extend(providers::versions(
+                        parent,
+                        &words[2..words.len() - 1],
+                        prefix,
+                    ));
+                    response.keep_order = true;
+                }
+            }
+            Some("vp::scopes") => {
+                response.candidates.extend(providers::scopes(prefix));
+            }
             Some("vp::tasks") => {
                 if !prefix.starts_with('-')
                     && let Some(cwd) = request.cwd.get()
@@ -210,6 +286,10 @@ pub(super) fn complete(request: &Request) -> Response {
                 // Recover the spelling(s) we actually want from the selected command.
                 if let Some(cmd) = parent.find_subcommand(value.as_ref()) {
                     for name in command_names(cmd, prefix) {
+                        // Keep `pm ls` parseable, but only advertise `ls` at the top level.
+                        if parent.get_name() == "pm" && name == "ls" {
+                            continue;
+                        }
                         response.candidates.push(Candidate {
                             value: name.into(),
                             description: description.clone(),
@@ -265,8 +345,9 @@ mod tests {
             (ValueHint::FilePath, "vp::paths"),
             (ValueHint::AnyPath, "vp::paths"),
         ] {
-            let mut cmd =
-                path_hints(Command::new("vp").arg(Arg::new("file").long("file").value_hint(hint)));
+            let mut cmd = apply_arg_providers(
+                Command::new("vp").arg(Arg::new("file").long("file").value_hint(hint)),
+            );
             let results = clap_complete::engine::complete(
                 &mut cmd,
                 vec!["vp".into(), "--file=unlisted".into()],
