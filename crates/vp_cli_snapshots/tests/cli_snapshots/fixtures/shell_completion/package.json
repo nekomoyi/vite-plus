@@ -1,0 +1,5 @@
+{
+  "name": "root",
+  "workspaces": ["apps/*"],
+  "scripts": { "check:types": "echo private", "22.10": "echo private" }
+}

@@ -122,7 +122,7 @@ requires = ["bash"]
 seed-runtime = false
 steps = [
   { argv = ["vpt", "write-file", "web/package.json", '{"name":"web","scripts":{"review-web":"vpt print web"}}'], snapshot = false },
-  { argv = ["bash", "--noprofile", "--norc", "bash_vpr_completion.sh"], comment = "Check the Bash cursor and words, then complete vpr through the real vp binary" },
+  { argv = ["bash", "--noprofile", "--norc", "bash_vpr_completion.sh"], comment = "Complete vpr with the real Bash hook, including a cursor before later words" },
 ]
 
 [[case]]

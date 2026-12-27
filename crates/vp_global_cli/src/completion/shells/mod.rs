@@ -1,13 +1,20 @@
 #![warn(clippy::print_stdout, clippy::print_stderr)]
 
-use clap_complete::env::{Elvish, EnvCompleter, Fish, Powershell, Zsh};
+mod bash;
+mod bash_lexer;
+mod fish;
+mod zsh;
+
+use clap_complete::env::{Elvish, EnvCompleter, Powershell};
 use std::env;
 
 use super::{
     engine::{self, Candidate},
     path,
     request::Request,
+    resolve_pinned_exe,
 };
+use crate::commands::env::setup;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ShellDialect {
@@ -16,6 +23,13 @@ pub(super) enum ShellDialect {
     Fish,
     PowerShell,
     Elvish,
+}
+
+#[derive(PartialEq, Eq)]
+enum Transport {
+    Registration,
+    Native,
+    Legacy,
 }
 
 impl ShellDialect {
@@ -31,59 +45,121 @@ impl ShellDialect {
         }
     }
 
-    fn registration(self, exe: &str) -> Option<String> {
-        let shell: &dyn EnvCompleter = match self {
-            Self::Bash => return Some(include_str!("../../../completion-register.bash").into()),
-            Self::Zsh => &Zsh,
-            Self::Fish => &Fish,
-            Self::PowerShell => &Powershell,
-            Self::Elvish => &Elvish,
-        };
-        let mut buf = Vec::new();
-        shell.write_registration("VP_COMPLETE", "vp", "vp", exe, &mut buf).ok()?;
-        String::from_utf8(buf).ok()
-    }
-
-    pub fn handle(self, args: &[String]) -> Option<String> {
+    fn transport(self, args: &[String]) -> Option<Transport> {
         if args.len() == 1 {
-            let exe = std::path::Path::new(&args[0]);
-            if exe.is_relative() && exe.components().count() > 1 {
-                return self.registration(env::current_dir().ok()?.join(exe).to_str()?);
-            }
-            return self.registration(&args[0]);
+            return Some(Transport::Registration);
         }
         if args.get(1)? != "--" {
             return None;
         }
-        let cwd = vt_path::current_dir().ok()?;
-        let words = args[2..].to_vec();
-        let index = match self {
-            Self::Fish | Self::PowerShell => words.len().checked_sub(1)?,
-            _ => env::var("_CLAP_COMPLETE_INDEX").ok()?.parse().ok()?,
+        let native = match self {
+            Self::Bash => env::var_os("_VP_COMP_LINE").is_some(),
+            Self::PowerShell | Self::Elvish => false,
+            Self::Zsh | Self::Fish => env::var_os("_VP_COMPLETE_INDEX").is_some(),
         };
+        Some(if native { Transport::Native } else { Transport::Legacy })
+    }
+
+    fn registration(self, exe: &str) -> Option<String> {
+        Some(match self {
+            Self::Bash => include_str!("hooks/bash.sh")
+                .replace("__VP_EXE__", &setup::escape_posix_double_quoted_string(exe)),
+            Self::Zsh => include_str!("hooks/zsh.zsh")
+                .replace("__VP_EXE__", &setup::escape_posix_double_quoted_string(exe)),
+            Self::Fish => include_str!("hooks/fish.fish")
+                .replace("__VP_EXE__", &setup::escape_fish_double_quoted_string(exe)),
+            Self::PowerShell | Self::Elvish => {
+                let mut buf = Vec::new();
+                let shell: &dyn EnvCompleter =
+                    if self == Self::PowerShell { &Powershell } else { &Elvish };
+                shell.write_registration("VP_COMPLETE", "vp", "vp", exe, &mut buf).ok()?;
+                String::from_utf8(buf).ok()?
+            }
+        })
+    }
+
+    // Fish -xpc has already expanded previous tokens. Other shells send
+    // source words. Preserve a quoted tilde for the current path request.
+    fn decode_words(self, words: &mut [String], index: usize) -> bool {
+        let expanded = self == Self::Fish && env::var("_VP_FISH_RAW").as_deref() != Ok("1");
+        let mut literal = false;
+        for (i, word) in words.iter_mut().enumerate().take(index + 1) {
+            let value = match self {
+                Self::Fish if expanded && i != index => continue,
+                Self::Fish => fish::unquote(word, true),
+                Self::Zsh => fish::unquote(word, false),
+                _ => unreachable!(),
+            };
+            if i == index {
+                literal = value.starts_with('~') && !word.starts_with('~');
+            }
+            *word = if i != index && word.starts_with('~') {
+                path::expand_home(&value).to_string_lossy().into_owned()
+            } else {
+                value
+            };
+        }
+        literal
+    }
+
+    pub fn handle(self, args: &[String]) -> Option<String> {
+        let transport = self.transport(args)?;
+        if transport == Transport::Registration {
+            return self.registration(resolve_pinned_exe()?.to_str()?);
+        }
+        let cwd = vt_path::current_dir().ok()?;
+        let mut words = args[2..].to_vec();
+        if transport == Transport::Legacy {
+            let index = match self {
+                Self::Fish | Self::PowerShell => words.len().checked_sub(1)?,
+                _ => env::var("_CLAP_COMPLETE_INDEX").ok()?.parse().ok()?,
+            };
+            let request = Request::new(words, index, cwd)?;
+            let mut response = engine::complete(&request);
+            path::enumerate(&mut response, request.current(), false);
+            return Some(legacy(
+                self,
+                &response.candidates,
+                &env::var("_CLAP_IFS").unwrap_or_else(|_| "\n".into()),
+            ));
+        }
+        if self == Self::Bash {
+            return bash::complete(cwd);
+        }
+        let index = env::var("_VP_COMPLETE_INDEX").ok()?.parse().ok()?;
+        if index == 0 || index > words.len() {
+            return None;
+        }
+        let literal_tilde = self.decode_words(&mut words, index);
         let request = Request::new(words, index, cwd)?;
         let mut response = engine::complete(&request);
-        path::enumerate(&mut response, request.current(), false);
-        Some(legacy(
-            self,
-            &response.candidates,
-            &env::var("_CLAP_IFS").unwrap_or_else(|_| "\n".into()),
-        ))
+        // Zsh's native _files would expand ~ after stripping an attached flag.
+        let literal_tilde = literal_tilde
+            || response.path_request.as_ref().is_some_and(|path| {
+                !path.flag_prefix.is_empty()
+                    && request
+                        .current()
+                        .strip_prefix(&path.flag_prefix)
+                        .is_some_and(|v| v.starts_with('~'))
+            });
+        if self == Self::Zsh
+            && !literal_tilde
+            && let Some(files) = zsh::files(&response)
+        {
+            return Some(files);
+        }
+        path::enumerate(&mut response, request.current(), literal_tilde);
+        Some(match self {
+            Self::Zsh => zsh::render(&response, literal_tilde),
+            Self::Fish => fish::render(&response.candidates),
+            _ => unreachable!(),
+        })
     }
 }
 
 fn legacy(shell: ShellDialect, items: &[Candidate], ifs: &str) -> String {
     if matches!(shell, ShellDialect::Fish | ShellDialect::PowerShell) {
-        let mut output = String::new();
-        for item in items {
-            output.push_str(&item.value);
-            if let Some(help) = &item.description {
-                output.push('\t');
-                output.push_str(help.lines().next().unwrap_or_default());
-            }
-            output.push('\n');
-        }
-        return output;
+        return fish::render(items);
     }
     items
         .iter()
@@ -108,7 +184,7 @@ mod tests {
     use engine::CandidateKind;
 
     #[test]
-    fn legacy_requests_do_not_change_the_process_directory() {
+    fn legacy_and_native_requests_do_not_change_the_process_directory() {
         use vp_shared::EnvConfig;
         let cwd = vt_path::current_dir().unwrap();
         let dir = tempfile::tempdir().unwrap();
@@ -119,6 +195,50 @@ mod tests {
             assert_eq!(ShellDialect::Bash.handle(&args).unwrap(), "asc|desc");
             assert_eq!(vt_path::current_dir().unwrap(), cwd);
         });
+        EnvConfig::with_vars([("_VP_COMPLETE_INDEX", "3")], |_| {
+            let args = ["vp", "--", "vp", "-Cmissing", "run", "scr"].map(str::to_owned);
+            assert_eq!(ShellDialect::Fish.handle(&args).unwrap(), "");
+            assert_eq!(vt_path::current_dir().unwrap(), cwd);
+        });
+    }
+
+    #[test]
+    fn attached_tilde_is_literal_and_only_separate_unquoted_tilde_expands() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("home");
+        std::fs::create_dir_all(root.path().join("~/code")).unwrap();
+        std::fs::create_dir_all(home.join("config")).unwrap();
+        vp_shared::EnvConfig::with_vars([("HOME", &home), ("USERPROFILE", &home)], |_| {
+            for (line, expected) in [
+                ("vpr -C=~/co", "-C=~/code"),
+                ("vpr -C~/co", "-C~/code"),
+                ("vpr -C='~/co'", "-C=~/code"),
+                ("vpr -C ~/co", "~/config"),
+            ] {
+                let line = bash_lexer::parse(line, "=:").unwrap();
+                let cwd = vt_path::AbsolutePathBuf::new(root.path().to_owned()).unwrap();
+                let index = line.words.len() - 1;
+                let request = Request::new(line.words, index, cwd).unwrap();
+                let mut response = engine::complete(&request);
+                path::enumerate(&mut response, request.current(), line.literal_tilde);
+                assert_eq!(response.candidates.len(), 1);
+                assert_eq!(
+                    response.candidates[0].value,
+                    format!("{expected}{}", std::path::MAIN_SEPARATOR)
+                );
+            }
+        });
+    }
+
+    #[test]
+    fn fish_decodes_previous_words_only_for_the_raw_fallback() {
+        for (raw, expected) in [("1", "team web"), ("0", "'team web'")] {
+            vp_shared::EnvConfig::with_vars([("_VP_FISH_RAW", raw)], |_| {
+                let mut words = ["vpr", "-C", "'team web'", "'check:t"].map(str::to_owned);
+                ShellDialect::Fish.decode_words(&mut words, 3);
+                assert_eq!(words, ["vpr", "-C", expected, "check:t"]);
+            });
+        }
     }
 
     #[test]
@@ -147,6 +267,6 @@ mod tests {
         for shell in [Bash, Zsh, Fish, PowerShell] {
             assert!(legacy(shell, &[], "|").is_empty());
         }
-        assert!(Bash.handle(&["vp".into(), "exec".into(), "--".into()]).is_none());
+        assert!(Bash.transport(&["vp".into(), "exec".into(), "--".into()]).is_none());
     }
 }
