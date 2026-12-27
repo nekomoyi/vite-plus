@@ -28,7 +28,7 @@ use std::{io, process::ExitStatus};
 
 #[cfg(windows)]
 pub(crate) use setup::{cleanup_legacy_windows_shim, get_trampoline_path, remove_or_rename_to_old};
-pub(crate) use spec::EnvScope;
+pub(crate) use spec::{EnvScope, EnvSpecs};
 use vt_path::{AbsolutePath, AbsolutePathBuf};
 
 use crate::{

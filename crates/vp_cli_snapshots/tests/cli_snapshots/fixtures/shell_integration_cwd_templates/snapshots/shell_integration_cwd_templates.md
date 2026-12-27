@@ -94,7 +94,7 @@ vp() {
     fi
 }
 
-# The native hook registers vp and vpr, including before zsh compinit.
+# The native hook registers vp, vpr and vpx, including before zsh compinit.
 # Non-interactive zsh invocations source .zshenv, so skip spawning vp there
 # unless completion is already initialized.
 if [ -n "${BASH_VERSION-}" ] && type complete >/dev/null 2>&1; then
@@ -160,7 +160,7 @@ VP_COMPLETE=fish command vp 2>/dev/null | builtin source
 
 ## `vpt print-file home/env.nu`
 
-Nushell wrapper and native completion for vp and vpr
+Nushell wrapper and native completion for vp, vpr, and vpx
 
 ```
 # Vite+ environment setup (https://viteplus.dev)
@@ -232,6 +232,7 @@ def "nu-complete vpr" [buffer: string, place: any] {
     nu-complete vp $buffer $place
 }
 export extern vpr [...args: string@"nu-complete vpr"]
+export extern vpx [...args: string@"nu-complete vp"]
 ```
 
 ## `vpt print-file home/env.ps1`

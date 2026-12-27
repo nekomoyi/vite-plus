@@ -21,6 +21,12 @@ check() {
 }
 check 'vp en' 'vp env'
 check 'vp run --fil' 'vp run --filter'
+check 'vp run --filter we' 'vp run --filter web'
+check 'vp remove fix' 'vp remove fixture-lib'
+check 'vp exec fix' 'vp exec fixture-tool'
+check 'vpx fix' 'vpx fixture-tool'
+check 'vpx -C dev scripts/se' 'vpx -C dev scripts/seed.ts'
+check 'vp env default sys' 'vp env default system'
 check 'vpr check:t' 'vpr check:types'
 check 'vpr web#check:l' 'vpr web#check:local'
 check 'vpr -C "apps/team web" check:l' 'vpr -C apps/team web check:local'

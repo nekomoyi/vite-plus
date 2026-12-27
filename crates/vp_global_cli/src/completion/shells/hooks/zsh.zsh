@@ -29,12 +29,12 @@ _vp_complete() {
     return 0
 }
 if (( $+functions[compdef] )); then
-    compdef _vp_complete vp vpr
+    compdef _vp_complete vp vpr vpx
 else
     autoload -Uz add-zsh-hook
     _vp_deferred_compdef() {
         (( $+functions[compdef] )) || return
-        compdef _vp_complete vp vpr
+        compdef _vp_complete vp vpr vpx
         add-zsh-hook -d precmd _vp_deferred_compdef
         unfunction _vp_deferred_compdef
     }

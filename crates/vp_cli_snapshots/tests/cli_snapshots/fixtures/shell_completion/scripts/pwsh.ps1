@@ -13,6 +13,12 @@ function Check-Completion($line, $expected, $kind) {
 }
 Check-Completion 'vp en' env Command
 Check-Completion 'vp run --fil' --filter ParameterName
+Check-Completion 'vp run --filter we' web ParameterValue
+Check-Completion 'vp remove fix' fixture-lib ParameterValue
+Check-Completion 'vp exec fix' fixture-tool ParameterValue
+Check-Completion 'vpx fix' fixture-tool ParameterValue
+Check-Completion 'vpx -C dev scripts/se' scripts/seed.ts ProviderItem
+Check-Completion 'vp env default sys' system ParameterValue
 Check-Completion 'vpr.cmd check:t' check:types ParameterValue
 Check-Completion 'vpr check:t' check:types ParameterValue
 Check-Completion 'vpr web#check:l' "'web#check:local'" ParameterValue

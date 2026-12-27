@@ -1,4 +1,5 @@
 use vp_pm_cli_macros::pm_args;
+use vp_shared::completion_metadata::CompletionProvider;
 
 use crate::resolution::{
     Bun, CommandBuilder, CommandResolution, DiagnosticKind, Diagnostics, Npm, Pnpm, Resolve, Yarn,
@@ -9,6 +10,7 @@ use crate::resolution::{
 pub struct WhyArgs {
     /// Package(s) to check
     #[arg(required = true)]
+    #[arg(add = CompletionProvider::Dependencies)]
     pub(crate) packages: Vec<String>,
 
     /// Output in JSON format

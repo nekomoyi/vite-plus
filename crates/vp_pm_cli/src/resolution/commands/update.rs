@@ -1,4 +1,5 @@
 use vp_pm_cli_macros::pm_args;
+use vp_shared::completion_metadata::CompletionProvider;
 
 use super::parse_positive_usize;
 use crate::resolution::{
@@ -65,6 +66,7 @@ pub struct UpdateArgs {
     pub(crate) workspace: bool,
 
     /// Packages to update (optional - updates all if omitted)
+    #[arg(add = CompletionProvider::Dependencies)]
     pub(crate) packages: Vec<String>,
 
     /// Additional arguments to pass through to the package manager

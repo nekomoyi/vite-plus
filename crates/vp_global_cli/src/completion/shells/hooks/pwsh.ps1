@@ -1,6 +1,7 @@
 Register-ArgumentCompleter -Native -CommandName @(
     'vp', 'vp.exe', 'vp.cmd', 'vp.bat', 'vp.ps1',
-    'vpr', 'vpr.exe', 'vpr.cmd', 'vpr.bat', 'vpr.ps1'
+    'vpr', 'vpr.exe', 'vpr.cmd', 'vpr.bat', 'vpr.ps1',
+    'vpx', 'vpx.exe', 'vpx.cmd', 'vpx.bat', 'vpx.ps1'
 ) -ScriptBlock {
     param($wordToComplete, $commandAst, $cursorPosition)
     $vpExe = '__VP_EXE__'

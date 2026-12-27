@@ -2,6 +2,7 @@ use std::str::FromStr;
 
 use cow_utils::CowUtils as _;
 use vp_pm_cli_macros::pm_args;
+use vp_shared::completion_metadata::CompletionProvider;
 
 use super::parse_positive_usize;
 use crate::resolution::{
@@ -49,6 +50,7 @@ impl std::fmt::Display for OutdatedFormat {
 #[derive(clap::Args, Clone, Debug, Default, PartialEq, Eq)]
 pub struct OutdatedArgs {
     /// Package name(s) to check
+    #[arg(add = CompletionProvider::Dependencies)]
     pub(crate) packages: Vec<String>,
 
     /// Show extended information

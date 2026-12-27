@@ -1,5 +1,6 @@
 {
   "name": "root",
   "workspaces": ["apps/*"],
+  "dependencies": { "fixture-lib": "file:../secret" },
   "scripts": { "check:types": "echo private", "22.10": "echo private" }
 }

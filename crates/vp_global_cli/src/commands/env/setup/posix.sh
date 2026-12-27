@@ -81,7 +81,7 @@ vp() {
     fi
 }
 
-# The native hook registers vp and vpr, including before zsh compinit.
+# The native hook registers vp, vpr and vpx, including before zsh compinit.
 # Non-interactive zsh invocations source .zshenv, so skip spawning vp there
 # unless completion is already initialized.
 if [ -n "${BASH_VERSION-}" ] && type complete >/dev/null 2>&1; then

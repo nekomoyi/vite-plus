@@ -10,7 +10,7 @@ rust-version.workspace = true
 [dependencies]
 backon = { workspace = true }
 base64-simd = { workspace = true }
-clap = { workspace = true, features = ["derive"] }
+clap = { workspace = true, features = ["derive", "unstable-ext"] }
 cow-utils = { workspace = true }
 flate2 = { workspace = true }
 futures-util = { workspace = true }
@@ -34,7 +34,7 @@ vp_command = { workspace = true }
 vp_error = { workspace = true }
 vt_path = { workspace = true }
 vp_pm_cli_macros = { workspace = true }
-vp_shared = { workspace = true }
+vp_shared = { workspace = true, features = ["completion-clap"] }
 vt_str = { workspace = true }
 vt_workspace = { workspace = true }
 

@@ -36,6 +36,12 @@ pub struct VpxFlags {
     pub version: bool,
 }
 
+impl VpxFlags {
+    pub(crate) fn package_mode(&self) -> bool {
+        self.shell_mode || !self.packages.is_empty()
+    }
+}
+
 /// Help text for vpx.
 const VPX_HELP: &str = "\
 Execute a command from a local or remote npm package, or run a script file
@@ -114,7 +120,7 @@ pub async fn execute_vpx(args: &[String], cwd: &AbsolutePath) -> i32 {
     let cmd_spec = &positional[0];
 
     // Script mode is decided before package-spec parsing: script paths can contain `@`.
-    let package_flags = !flags.packages.is_empty() || flags.shell_mode;
+    let package_flags = flags.package_mode();
     if !package_flags || !cmd_spec.starts_with('-') {
         match vpx_script::detect(&positional, cwd) {
             Ok(Some(_)) if package_flags => {
@@ -469,73 +475,128 @@ fn extract_command_name(spec: &str) -> String {
     if let Some(at_pos) = spec.find('@') { spec[..at_pos].to_string() } else { spec.to_string() }
 }
 
-/// Parse vpx flags from the argument slice.
-///
-/// All flags must come before the first positional argument (npx-style).
-/// Returns the parsed flags and remaining positional arguments.
-pub fn parse_vpx_args(args: &[String]) -> (VpxFlags, Vec<String>) {
-    let mut flags = VpxFlags::default();
-    let mut positional = Vec::new();
-    let mut i = 0;
+/// Shared by the wrapper parser and completion. Watch starts the Node.js
+/// arguments, so it must remain positional even though it is documented.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OptionKind {
+    Package,
+    Shell,
+    Silent,
+    Tsconfig,
+    Watch,
+    Version,
+    Help,
+}
 
-    while i < args.len() {
-        let arg = &args[i];
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OptionScope {
+    Any,
+    PackageOnly,
+    ScriptOnly,
+}
 
-        // Once we see a non-flag argument, everything else is positional
-        if !arg.starts_with('-') {
-            positional.extend_from_slice(&args[i..]);
-            break;
-        }
+pub(crate) struct VpxOption {
+    kind: OptionKind,
+    pub names: &'static [&'static str],
+    pub scope: OptionScope,
+    pub allowed_after_node_options: bool,
+}
 
-        match arg.as_str() {
-            "-p" | "--package" => {
-                i += 1;
-                if i < args.len() {
-                    flags.packages.push(args[i].clone());
-                }
-            }
-            "-c" | "--shell-mode" => {
-                flags.shell_mode = true;
-            }
-            "-s" | "--silent" => {
-                flags.silent = true;
-            }
-            // Without a value, `--tsconfig` stays positional, where script detection
-            // reports the missing path as it does after Node.js options.
-            "--tsconfig" if i + 1 == args.len() => {
-                positional.extend_from_slice(&args[i..]);
-                break;
-            }
-            "--tsconfig" => {
-                i += 1;
-                flags.tsconfig = Some(args[i].clone());
-            }
-            "-h" | "--help" => {
-                flags.help = true;
-            }
-            "-v" | "--version" => {
-                flags.version = true;
-            }
-            other => {
-                // Handle --package=VALUE
-                if let Some(value) = other.strip_prefix("--package=") {
-                    flags.packages.push(value.to_string());
-                } else if let Some(value) = other.strip_prefix("-p=") {
-                    flags.packages.push(value.to_string());
-                } else if let Some(value) = other.strip_prefix("--tsconfig=") {
-                    flags.tsconfig = Some(value.to_string());
-                } else {
-                    // Unknown flag — treat as start of positional args
-                    positional.extend_from_slice(&args[i..]);
-                    break;
-                }
-            }
-        }
+pub(crate) const OPTIONS: &[VpxOption] = &[
+    VpxOption {
+        kind: OptionKind::Package,
+        names: &["-p", "--package"],
+        scope: OptionScope::PackageOnly,
+        allowed_after_node_options: false,
+    },
+    VpxOption {
+        kind: OptionKind::Shell,
+        names: &["-c", "--shell-mode"],
+        scope: OptionScope::PackageOnly,
+        allowed_after_node_options: false,
+    },
+    VpxOption {
+        kind: OptionKind::Silent,
+        names: &["-s", "--silent"],
+        scope: OptionScope::Any,
+        allowed_after_node_options: false,
+    },
+    VpxOption {
+        kind: OptionKind::Tsconfig,
+        names: &["--tsconfig"],
+        scope: OptionScope::ScriptOnly,
+        allowed_after_node_options: true,
+    },
+    VpxOption {
+        kind: OptionKind::Watch,
+        names: &["--watch"],
+        scope: OptionScope::ScriptOnly,
+        allowed_after_node_options: false,
+    },
+    VpxOption {
+        kind: OptionKind::Version,
+        names: &["-v", "--version"],
+        scope: OptionScope::Any,
+        allowed_after_node_options: false,
+    },
+    VpxOption {
+        kind: OptionKind::Help,
+        names: &["-h", "--help"],
+        scope: OptionScope::Any,
+        allowed_after_node_options: false,
+    },
+];
 
-        i += 1;
+impl OptionKind {
+    pub(crate) fn parse(name: &str) -> Option<Self> {
+        OPTIONS.iter().find(|opt| opt.names.contains(&name)).map(|opt| opt.kind)
     }
 
-    (flags, positional)
+    pub(crate) fn value_hint(self) -> Option<clap::ValueHint> {
+        match self {
+            Self::Package => Some(clap::ValueHint::Other),
+            Self::Tsconfig => Some(clap::ValueHint::FilePath),
+            _ => None,
+        }
+    }
+}
+
+/// Stop at the first positional or incomplete option. Completion needs the
+/// latter to distinguish a pending value from the target.
+pub(crate) fn parse_options(mut args: &[String]) -> (VpxFlags, &[String]) {
+    let mut flags = VpxFlags::default();
+    while let Some((arg, rest)) = args.split_first() {
+        let (name, attached) =
+            arg.split_once('=').map_or((arg.as_str(), None), |(n, v)| (n, Some(v)));
+        match (OptionKind::parse(name), attached) {
+            (Some(kind @ (OptionKind::Package | OptionKind::Tsconfig)), value) => {
+                let Some(value) = value.or_else(|| rest.first().map(String::as_str)) else { break };
+                if kind == OptionKind::Package {
+                    flags.packages.push(value.to_owned());
+                } else {
+                    flags.tsconfig = Some(value.to_owned());
+                }
+                args = if attached.is_some() { rest } else { &rest[1..] };
+                continue;
+            }
+            (Some(OptionKind::Shell), None) => flags.shell_mode = true,
+            (Some(OptionKind::Silent), None) => flags.silent = true,
+            (Some(OptionKind::Help), None) => flags.help = true,
+            (Some(OptionKind::Version), None) => flags.version = true,
+            _ => break,
+        }
+        args = rest;
+    }
+    (flags, args)
+}
+
+pub fn parse_vpx_args(args: &[String]) -> (VpxFlags, Vec<String>) {
+    let (flags, rest) = parse_options(args);
+    // A missing package is ignored. A missing tsconfig stays positional so
+    // script detection reports it just as it does after Node.js options.
+    let missing_package =
+        matches!(rest, [arg] if OptionKind::parse(arg) == Some(OptionKind::Package));
+    (flags, if missing_package { Vec::new() } else { rest.to_vec() })
 }
 
 #[cfg(test)]

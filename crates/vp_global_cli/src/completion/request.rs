@@ -7,17 +7,23 @@ use vt_path::{AbsolutePath, AbsolutePathBuf};
 pub(super) enum EntryKind {
     Vp,
     Vpr,
+    Vpx,
+}
+
+pub(super) const WINDOWS_SUFFIXES: &[&str] = &["exe", "cmd", "bat", "ps1"];
+
+pub(super) fn executable_stem(name: &str) -> &str {
+    name.rsplit_once('.')
+        .filter(|(_, ext)| WINDOWS_SUFFIXES.iter().any(|suffix| ext.eq_ignore_ascii_case(suffix)))
+        .map_or(name, |(stem, _)| stem)
 }
 
 impl EntryKind {
     fn parse(name: &str) -> Self {
         let name = name.rsplit(['/', '\\']).next().unwrap_or_default().to_ascii_lowercase();
-        let stem = name
-            .rsplit_once('.')
-            .filter(|(_, ext)| matches!(*ext, "exe" | "cmd" | "bat" | "ps1"))
-            .map_or(name.as_str(), |(stem, _)| stem);
-        match stem {
+        match executable_stem(&name) {
             "vpr" => Self::Vpr,
+            "vpx" => Self::Vpx,
             _ => Self::Vp,
         }
     }
@@ -66,6 +72,9 @@ impl Request {
         let local_bin = is_local_bin(Path::new(&words[0]));
         let mut request =
             Self { entry, local_bin, cwd: EffectiveCwd::Valid(cwd), words, chdir_prefix: None };
+        if request.entry == EntryKind::Vpx {
+            return Some(request);
+        }
 
         let words = &mut request.words;
         words[0] = "vp".into();
@@ -148,5 +157,14 @@ mod tests {
                 }
             }
         }
+        let node = Request::new(
+            [r"node_modules\.bin\vpx.exe", "-C", "dev", ""].map(str::to_owned).into(),
+            3,
+            cwd,
+        )
+        .unwrap();
+        assert!(node.local_bin);
+        assert_eq!(node.entry, EntryKind::Vpx);
+        assert_eq!(node.words[1], "-C");
     }
 }

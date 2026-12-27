@@ -11,10 +11,17 @@ check() {
 }
 check 'echo x && vp en' env
 check 'vp run --fil' --filter
+check 'vp run --filter we' web
+check 'vp remove fix' fixture-lib
+check 'vp exec fix' fixture-tool
+check 'vpx fix' fixture-tool
+check 'vpx -C dev scripts/se' scripts/seed.ts
+check 'vp env default sys' system
 check 'vp -C=apps/te' 'apps/team\ web/'
 check 'vp -C "apps/te' 'apps/team web/'
 check 'vp -C"apps/te' 'apps/team web/'
 check 'vpr "check:t' 'check:types'
+check 'vpx ./ap' './apps/'
 check 'vpr check:t' types
 check 'vpr web#check:l' local
 check 'vpr -C "apps/team web" check:l' local

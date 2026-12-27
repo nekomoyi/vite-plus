@@ -5,13 +5,16 @@
 
 use std::{collections::HashSet, process::ExitStatus};
 
-use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand, ValueHint};
 use clap_complete::ArgValueCandidates;
 use console::style;
 use dialoguer::{Confirm, theme::ColorfulTheme};
 use vp_cli_help::error::format_command_args;
 use vp_pm_cli::{ManagedGlobalCommand, PackageManagerCommand};
-use vp_shared::{completion_metadata::CommandOwnership, output};
+use vp_shared::{
+    completion_metadata::{CommandOwnership, CompletionProvider},
+    output,
+};
 use vt_path::AbsolutePathBuf;
 
 use crate::{
@@ -346,6 +349,7 @@ pub enum EnvSubcommands {
     /// Show current environment information
     Current {
         /// Limit output to node, pm, npm, pnpm, yarn, or bun
+        #[arg(add = CompletionProvider::EnvScopes)]
         scope: Option<String>,
 
         /// Output in JSON format
@@ -359,6 +363,7 @@ Environment:
   VP_SHELL  Choose the shell syntax for the PATH snippet (e.g. fish)")]
     Print {
         /// Limit output to node, pm, npm, pnpm, yarn, or bun
+        #[arg(add = CompletionProvider::EnvScopes)]
         scope: Option<String>,
     },
 
@@ -371,6 +376,7 @@ Examples:
   vp env default pnpm@12  # Set pnpm's default version")]
     Default {
         /// Versions, such as 22 or pnpm@10, or a scope, such as pm
+        #[arg(add = CompletionProvider::EnvVersions)]
         values: Vec<String>,
 
         /// Clear defaults instead of setting them
@@ -385,12 +391,14 @@ Examples:
     /// Enable managed mode for Node.js, package managers, or one package manager
     On {
         /// Change only node, pm, npm, pnpm, yarn, or bun mode
+        #[arg(add = CompletionProvider::EnvScopes)]
         scope: Option<String>,
     },
 
     /// Enable system-first mode for Node.js, package managers, or one package manager
     Off {
         /// Change only node, pm, npm, pnpm, yarn, or bun mode
+        #[arg(add = CompletionProvider::EnvScopes)]
         scope: Option<String>,
     },
 
@@ -407,6 +415,7 @@ Examples:
     /// Run diagnostics and show environment status
     Doctor {
         /// Limit diagnostics to node, pm, npm, pnpm, yarn, or bun
+        #[arg(add = CompletionProvider::EnvScopes)]
         scope: Option<String>,
     },
 
@@ -437,6 +446,7 @@ Notes:
   package.json or creates .node-version if there is no package.json.")]
     Pin {
         /// Versions to pin. Bare versions select Node.js; package managers use name@version.
+        #[arg(add = CompletionProvider::EnvVersions)]
         specs: Vec<String>,
 
         /// Remove Node.js pins locally and package-manager pins at the workspace root
@@ -465,6 +475,7 @@ Notes:
   update two files. --target selects a pin source, not a project directory.")]
     Unpin {
         /// Limit removal to node, pm, npm, pnpm, yarn, or bun
+        #[arg(add = CompletionProvider::EnvScopes)]
         scope: Option<String>,
 
         /// Explicitly choose which pin source to remove
@@ -476,6 +487,7 @@ Notes:
     #[command(visible_alias = "ls")]
     List {
         /// Limit output to node, pm, npm, pnpm, yarn, or bun
+        #[arg(add = CompletionProvider::EnvScopes)]
         scope: Option<String>,
 
         /// Output as JSON
@@ -502,6 +514,7 @@ Examples:
     )]
     ListRemote {
         /// Limit output to node, pm, npm, pnpm, yarn, or bun
+        #[arg(add = CompletionProvider::EnvScopes)]
         scope: Option<String>,
 
         /// Filter by version prefix, such as 22 or 22.11, with or without a scope
@@ -555,6 +568,7 @@ Examples:
 
         /// Command and arguments to run
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        #[arg(value_hint = ValueHint::AnyPath)]
         command: Vec<String>,
     },
 
@@ -563,12 +577,14 @@ Examples:
     Uninstall {
         /// Node.js version or selector, or an exact version such as pnpm@10.18.0
         #[arg(required = true)]
+        #[arg(add = CompletionProvider::EnvVersions)]
         specs: Vec<String>,
     },
 
     /// Remove unused managed runtimes and package manager caches
     Clean {
         /// Limit cleanup to node, pm, npm, pnpm, yarn, or bun
+        #[arg(add = CompletionProvider::EnvScopes)]
         scope: Option<String>,
     },
 
@@ -588,6 +604,7 @@ Examples:
     )]
     Install {
         /// Versions, such as 22 or pnpm@10, or a scope, such as pm
+        #[arg(add = CompletionProvider::EnvVersions)]
         requests: Vec<String>,
     },
 
@@ -599,6 +616,7 @@ Examples:
   vp env use --unset  # Clear both session overrides")]
     Use {
         /// Versions, such as 22 or pnpm@10, or a scope, such as pm
+        #[arg(add = CompletionProvider::EnvVersions)]
         requests: Vec<String>,
 
         /// Remove session override (revert to file-based resolution)

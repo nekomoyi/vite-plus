@@ -11,6 +11,7 @@ pub(super) fn files(response: &Response) -> Option<String> {
     let mode = match request.mode {
         PathMode::DirsOnly => "dirs",
         PathMode::Any => "any",
+        PathMode::FilesWithExtensions(_) => return None,
     };
     let cwd = response.effective_cwd.as_ref()?.to_str()?;
     if cwd.contains(['\n', '\t']) {

@@ -47,10 +47,15 @@ pub(super) fn enumerate(response: &mut Response, current: &str, literal_tilde: b
             value.push(MAIN_SEPARATOR);
             CandidateKind::Directory
         } else {
-            if matches!(request.mode, PathMode::DirsOnly) {
-                continue;
+            match &request.mode {
+                PathMode::DirsOnly => continue,
+                PathMode::FilesWithExtensions(exts)
+                    if !exts.iter().any(|ext| name.ends_with(ext)) =>
+                {
+                    continue;
+                }
+                _ => CandidateKind::File,
             }
-            CandidateKind::File
         };
         paths.push(Candidate { value, description: None, kind });
     }
@@ -105,13 +110,15 @@ mod tests {
         assert!(values(&["vp", "env", "team"]).is_empty());
         let mut response = Response {
             effective_cwd: Some(temp.path().join("team web")),
-            path_request: Some(PathRequest { mode: PathMode::Any, flag_prefix: "--file=".into() }),
+            path_request: Some(PathRequest {
+                mode: PathMode::FilesWithExtensions(&[".ts"]),
+                flag_prefix: "--file=".into(),
+            }),
             ..Response::default()
         };
         enumerate(&mut response, "--file=f", false);
-        assert_eq!(response.candidates.len(), 2);
-        assert_eq!(response.candidates[0].value, "--file=file.js");
-        assert_eq!(response.candidates[1].value, "--file=file.ts");
+        assert_eq!(response.candidates.len(), 1);
+        assert_eq!(response.candidates[0].value, "--file=file.ts");
     }
 
     #[test]
