@@ -38,7 +38,11 @@ fn migration_guide_lines(start_dir: Option<&Path>) -> Vec<Cow<'static, str>> {
 
 #[derive(Debug, Args)]
 struct MigrateCliArgs {
-    #[arg(value_name = "PATH", help = "Target directory to migrate (default: current directory)")]
+    #[arg(
+        value_name = "PATH",
+        value_hint = clap::ValueHint::DirPath,
+        help = "Target directory to migrate (default: current directory)"
+    )]
     path: Option<String>,
 
     #[arg(
@@ -122,7 +126,7 @@ struct MigrateCliArgs {
     strict: bool,
 }
 
-fn migrate_command() -> Command {
+pub(super) fn migrate_command() -> Command {
     MigrateCliArgs::augment_args(
         Command::new("vp migrate")
             .about("Migrate existing toolchains to Vite+.")

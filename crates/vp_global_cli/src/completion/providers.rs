@@ -146,9 +146,11 @@ pub(super) fn versions(cmd: &clap::Command, words: &[String], prefix: &str) -> V
         return Vec::new();
     };
     let command = cmd.get_name();
+    // A delegated command can request this provider without defining env flags.
+    let enabled = |id| matches!(args.try_get_one::<bool>(id), Ok(Some(true)));
     let clearing = match command {
-        "use" | "default" => args.get_flag("unset"),
-        "pin" => args.get_flag("unpin"),
+        "use" | "default" => enabled("unset"),
+        "pin" => enabled("unpin"),
         _ => false,
     };
     let Some(positional) = cmd.get_positionals().next() else { return Vec::new() };

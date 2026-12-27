@@ -10,11 +10,14 @@ use vp_cli_help::completion_args::{
 use vp_shared::completion_metadata::{CommandOwnership, CompletionProvider};
 
 use super::{
-    providers,
+    cli_metadata, providers,
     request::{EntryKind, Request},
     tasks, vitest,
 };
-use crate::{cli, js_executor::JsExecutor};
+use crate::{
+    cli,
+    js_executor::{JsExecutor, migrate_uses_global_cli},
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum CandidateKind {
@@ -127,16 +130,22 @@ fn forwarding(cmd: &Command, words: &[String]) -> bool {
         .is_ok_and(|matches| matches.contains_id(target))
 }
 
+fn delegated_command(request: &Request, name: &str) -> Option<Command> {
+    let cwd = request.cwd.get()?;
+    let executor = JsExecutor::new(None);
+    let scripts = if !request.local_bin && name == "migrate" && migrate_uses_global_cli(cwd) {
+        executor.get_scripts_dir()
+    } else {
+        executor.resolve_project_scripts_dir(cwd)
+    }
+    .ok()?;
+    cli_metadata::command(scripts.as_path(), name)
+}
+
 fn command(request: &Request) -> Command {
-    let mut root = cli::raw_command_for_completion()
-        .subcommand(
-            Command::new("doc")
-                .hide(true)
-                .disable_help_flag(true)
-                .add(CommandOwnership::ExternalTool),
-        )
-        .mut_subcommand("run", |_| run_fallback_command().add(CommandOwnership::Delegated))
-        .mut_subcommand("exec", |_| exec_completion_command().add(CommandOwnership::Delegated));
+    let mut root = cli::raw_command_for_completion().subcommand(
+        Command::new("doc").hide(true).disable_help_flag(true).add(CommandOwnership::ExternalTool),
+    );
     if request.local_bin {
         let local = root
             .get_subcommands()
@@ -163,12 +172,30 @@ fn command(request: &Request) -> Command {
         root.subcommand(Command::new("help").about("Show command help").arg(
             Arg::new("command").value_parser(clap::builder::PossibleValuesParser::new(names)),
         ));
-    if request.words[1] == "test"
-        && request.words.len() > 2
-        && let Some(cwd) = request.cwd.get()
-        && let Ok(scripts) = JsExecutor::new(None).resolve_project_scripts_dir(cwd)
+    let name = request.words[1].as_str();
+    if request.words.len() > 2
+        && let Some(selected) = root.find_subcommand(name)
     {
-        root = vitest::with_test_completion(root, &request.words, cwd.as_path(), scripts.as_path());
+        if name == "test" {
+            if let Some(cwd) = request.cwd.get()
+                && let Ok(scripts) = JsExecutor::new(None).resolve_project_scripts_dir(cwd)
+            {
+                root = vitest::with_test_completion(
+                    root,
+                    &request.words,
+                    cwd.as_path(),
+                    scripts.as_path(),
+                );
+            }
+        } else if selected.get::<CommandOwnership>() == Some(&CommandOwnership::Delegated) {
+            root = root.mut_subcommand(name, |fallback| {
+                delegated_command(request, name).unwrap_or_else(|| match name {
+                    "run" => run_fallback_command(),
+                    "exec" => exec_completion_command(),
+                    _ => fallback,
+                })
+            });
+        }
     }
     let root = root.mut_subcommands(|cmd| {
         if cmd.get_name() == "list"

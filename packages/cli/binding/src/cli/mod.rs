@@ -3,6 +3,7 @@
 //! This module contains all the CLI-related code.
 //! It handles argument parsing, command dispatching, and orchestration of the task execution.
 
+pub(crate) mod completion_metadata;
 mod dev_note;
 mod execution;
 mod handler;

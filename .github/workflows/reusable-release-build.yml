@@ -319,6 +319,13 @@ jobs:
           path: ./packages/prompts/dist
           if-no-files-found: error
 
+      - name: Verify CLI completion metadata
+        if: matrix.upload-dist
+        shell: bash
+        run: |
+          test -s packages/cli/dist/completion/cli.json
+          test -s packages/cli/dist/completion/test.json
+
       - name: Upload cli dist
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: matrix.upload-dist

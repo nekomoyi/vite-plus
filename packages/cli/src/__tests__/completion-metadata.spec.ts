@@ -1,4 +1,5 @@
-import { mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
@@ -8,9 +9,13 @@ import { createCLI } from 'vitest/node';
 
 import {
   extractCompletionMetadata,
+  hostBindingPath,
+  writeCliCompletionMetadata,
+  writeCliCompletionMetadataFromJson,
   writeTestCompletionMetadata,
 } from '../../build/completion-metadata.ts';
 import { VITEST_VERSION } from '../utils/constants.ts';
+import invalidMetadata from './fixtures/invalid-completion-metadata.json' with { type: 'json' };
 
 const temporary: Array<string> = [];
 afterEach(async () => {
@@ -199,5 +204,119 @@ describe('Vitest completion metadata adapter (synthetic declarations)', () => {
     await expect(writeTestCompletionMetadata(directory, '0.0.0')).rejects.toThrow(
       'Expected vitest@',
     );
+  });
+});
+
+async function cliProject() {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'vp-cli-completion-'));
+  temporary.push(directory);
+  await writeFile(path.join(directory, 'package.json'), '{"name":"vite-plus","version":"1.2.3"}');
+  return directory;
+}
+
+describe('binding completion metadata', () => {
+  it.each(Object.entries(invalidMetadata))('rejects %s', async (_, source) => {
+    await expect(
+      writeCliCompletionMetadataFromJson(await cliProject(), JSON.stringify(source)),
+    ).rejects.toThrow('Invalid CLI completion metadata');
+  });
+
+  it('rejects an empty package version', async () => {
+    const directory = await cliProject();
+    await writeFile(path.join(directory, 'package.json'), '{"name":"vite-plus","version":""}');
+    await expect(writeCliCompletionMetadataFromJson(directory, '{"commands":[]}')).rejects.toThrow(
+      'Missing package version',
+    );
+  });
+
+  it('fails without the host binding even if a loader is present', async () => {
+    const directory = await cliProject();
+    await mkdir(path.join(directory, 'binding'));
+    await writeFile(
+      path.join(directory, 'binding/index.cjs'),
+      `module.exports = { exportCliCompletionMetadata: () => '{"commands":[]}' }`,
+    );
+    await expect(writeCliCompletionMetadata(directory)).rejects.toThrow(hostBindingPath(directory));
+  });
+
+  const binding = hostBindingPath(path.resolve(import.meta.dirname, '../..'));
+  it.skipIf(!existsSync(binding))('validates the real host binding export', async () => {
+    const directory = await cliProject();
+    await symlink(path.dirname(binding), path.join(directory, 'binding'), 'junction');
+    const metadata = await writeCliCompletionMetadata(directory);
+    expect(metadata.commands.find((cmd) => cmd.name === 'run')?.positionals?.[0].provider).toBe(
+      'tasks',
+    );
+    expect(metadata.commands.find((cmd) => cmd.name === 'exec')?.positionals?.[0].provider).toBe(
+      'bins',
+    );
+    expect(
+      JSON.parse(await readFile(path.join(directory, 'dist/completion/cli.json'), 'utf8')),
+    ).toEqual(metadata);
+  });
+
+  it('stamps the package version without a native binding', async () => {
+    const commands = [
+      {
+        name: 'hooks',
+        subcommands: [
+          {
+            name: 'enable',
+            options: [{ flags: ['--hooks-dir'], valueMode: 'required', valueHint: 'dirPath' }],
+          },
+        ],
+      },
+    ];
+    const directory = await cliProject();
+    await writeCliCompletionMetadataFromJson(directory, JSON.stringify({ commands }));
+    expect(
+      JSON.parse(await readFile(path.join(directory, 'dist/completion/cli.json'), 'utf8')),
+    ).toEqual({ schemaVersion: 1, vitePlusVersion: '1.2.3', commands });
+  });
+
+  it.each([
+    { name: 'duplicate commands', commands: [{ name: 'run' }, { name: 'run' }] },
+    {
+      name: 'alias collision',
+      commands: [
+        { name: 'cache', subcommands: [{ name: 'clean', aliases: ['clear'] }, { name: 'clear' }] },
+      ],
+    },
+    { name: 'invalid flag', commands: [{ name: 'run', options: [{ flags: ['--bad/name'] }] }] },
+    {
+      name: 'duplicate flags',
+      commands: [{ name: 'run', options: [{ flags: ['--foo', '--foo'] }] }],
+    },
+    {
+      name: 'invalid arity',
+      commands: [{ name: 'run', options: [{ flags: ['--foo'], valueMode: 'many' }] }],
+    },
+    {
+      name: 'invalid hint',
+      commands: [{ name: 'check', positionals: [{ name: 'path', valueHint: 'unknown' }] }],
+    },
+    { name: 'long description', commands: [{ name: 'run', about: '文'.repeat(5462) }] },
+    {
+      name: 'too many options',
+      commands: [
+        { name: 'run', options: Array.from({ length: 2049 }, (_, i) => ({ flags: ['--f' + i] })) },
+      ],
+    },
+    {
+      name: 'oversized JSON',
+      commands: [
+        {
+          name: 'run',
+          options: Array.from({ length: 65 }, (_, i) => ({
+            flags: ['--f' + i],
+            description: 'x'.repeat(16_384),
+          })),
+        },
+      ],
+    },
+  ])('rejects $name', async ({ commands }) => {
+    await expect(
+      writeCliCompletionMetadataFromJson(await cliProject(), JSON.stringify({ commands })),
+    ).rejects.toThrow(/CLI completion/);
   });
 });

@@ -1641,6 +1641,11 @@ jobs:
               cp ./package/rolldown-binding.linux-x64-musl.node ./rolldown/packages/rolldown/dist/shared/
               rm -rf package *.tgz
 
+              # The musl binding can first be loaded here, after the glibc cross-build.
+              node --input-type=module -e \"
+                import { writeCliCompletionMetadata } from './packages/cli/build/completion-metadata.ts';
+                await writeCliCompletionMetadata(process.cwd() + '/packages/cli');
+              \"
               pnpm bootstrap-cli:ci
               . \"\$HOME/.vite-plus/env\"
 

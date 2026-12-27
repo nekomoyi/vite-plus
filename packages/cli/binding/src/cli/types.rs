@@ -3,6 +3,7 @@ use std::{ffi::OsStr, future::Future, path::PathBuf, pin::Pin, sync::Arc};
 use clap::{Parser, Subcommand};
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
+use vp_shared::completion_metadata::CommandOwnership;
 use vt::{Command, ExitStatus, config::user::UserCacheConfig, plan_request::SyntheticPlanRequest};
 use vt_casefold::EnvName;
 use vt_path::{AbsolutePath, AbsolutePathBuf};
@@ -35,48 +36,56 @@ pub struct ResolveCommandResult {
 #[derive(Debug, Clone, Subcommand)]
 pub enum SynthesizableSubcommand {
     /// Lint code
+    #[command(add = CommandOwnership::ExternalTool)]
     #[command(disable_help_flag = true)]
     Lint {
         #[clap(allow_hyphen_values = true, trailing_var_arg = true)]
         args: Vec<String>,
     },
     /// Format code
+    #[command(add = CommandOwnership::ExternalTool)]
     #[command(disable_help_flag = true, visible_alias = "format")]
     Fmt {
         #[clap(allow_hyphen_values = true, trailing_var_arg = true)]
         args: Vec<String>,
     },
     /// Build for production
+    #[command(add = CommandOwnership::ExternalTool)]
     #[command(disable_help_flag = true)]
     Build {
         #[clap(allow_hyphen_values = true, trailing_var_arg = true)]
         args: Vec<String>,
     },
     /// Run tests
+    #[command(add = CommandOwnership::ExternalTool)]
     #[command(disable_help_flag = true)]
     Test {
         #[clap(allow_hyphen_values = true, trailing_var_arg = true)]
         args: Vec<String>,
     },
     /// Build library
+    #[command(add = CommandOwnership::ExternalTool)]
     #[command(disable_help_flag = true)]
     Pack {
         #[clap(allow_hyphen_values = true, trailing_var_arg = true)]
         args: Vec<String>,
     },
     /// Run the development server
+    #[command(add = CommandOwnership::ExternalTool)]
     #[command(disable_help_flag = true)]
     Dev {
         #[clap(allow_hyphen_values = true, trailing_var_arg = true)]
         args: Vec<String>,
     },
     /// Preview production build
+    #[command(add = CommandOwnership::ExternalTool)]
     #[command(disable_help_flag = true)]
     Preview {
         #[clap(allow_hyphen_values = true, trailing_var_arg = true)]
         args: Vec<String>,
     },
     /// Build documentation
+    #[command(add = CommandOwnership::ExternalTool)]
     #[command(disable_help_flag = true, hide = true)]
     Doc {
         #[clap(allow_hyphen_values = true, trailing_var_arg = true)]
@@ -109,7 +118,7 @@ pub enum SynthesizableSubcommand {
         #[arg(long = "no-error-on-unmatched-pattern")]
         no_error_on_unmatched_pattern: bool,
         /// File paths to check (passed through to fmt and lint)
-        #[arg(trailing_var_arg = true)]
+        #[arg(trailing_var_arg = true, value_hint = clap::ValueHint::FilePath)]
         paths: Vec<String>,
     },
 }

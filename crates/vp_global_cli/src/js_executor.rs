@@ -312,16 +312,10 @@ impl JsExecutor {
         project_path: &AbsolutePath,
         args: &[String],
     ) -> Result<ExitStatus, Error> {
-        // CARGO_PKG_VERSION is stamped to the published version at build time
-        // (the release version, or `0.0.0-commit.<sha>` for a pkg.pr.new build),
-        // so a preview global build compares as a preview and wins. No need to
-        // read the installed package.json.
-        let global = env!("CARGO_PKG_VERSION");
-        let escalate = resolve_local_vite_plus_version(project_path)
-            .is_some_and(|local| local_vite_plus_is_older(&local, global));
-        if escalate {
+        if migrate_uses_global_cli(project_path) {
             tracing::debug!(
-                "Local vite-plus is older than global vp {global}; running migrate from the global CLI"
+                "Local vite-plus is older than global vp {}; running migrate from the global CLI",
+                env!("CARGO_PKG_VERSION")
             );
             self.delegate_to_global_cli(project_path, args).await
         } else {
@@ -534,6 +528,13 @@ fn test_subcommand<'a>(project_path: &AbsolutePath, args: &'a [String]) -> Optio
     }
     let scripts_dir = JsExecutor::new(None).resolve_project_scripts_dir(project_path).ok()?;
     crate::completion::first_test_word(args, project_path.as_path(), scripts_dir.as_path())
+}
+
+/// Execution and completion must select the same CLI for migrate. The release
+/// build stamps CARGO_PKG_VERSION, including for preview releases.
+pub(crate) fn migrate_uses_global_cli(project_path: &AbsolutePath) -> bool {
+    resolve_local_vite_plus_version(project_path)
+        .is_some_and(|local| local_vite_plus_is_older(&local, env!("CARGO_PKG_VERSION")))
 }
 
 /// Resolve the version of the project-local `vite-plus`, if one is installed.
