@@ -1,7 +1,10 @@
+use std::fs;
+
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
 use super::*;
+use crate::completion::metadata::MAX_METADATA_SIZE;
 
 fn option(flags: &[&str], mode: &str) -> Value {
     json!({"flags":flags,"valueMode":mode,"description":"Option description"})
@@ -9,7 +12,7 @@ fn option(flags: &[&str], mode: &str) -> Value {
 
 fn metadata_value() -> Value {
     json!({
-        "schemaVersion":1,"vitePlusVersion":"1.2.0","vitestVersion":"5.0.5",
+        "vitestVersion":"5.0.5",
         "globalOptions":[option(&["--coverage"],"none"),option(&["--coverage.reporter"],"required"),
             option(&["-w","--watch"],"none"),option(&["--reporter"],"required"),
             option(&["--silent"],"optional"),option(&["-u","--update"],"optional"),
@@ -25,6 +28,13 @@ fn metadata_value() -> Value {
             {"name":"complete","options":[]}
         ]
     })
+}
+
+fn metadata_file() -> Value {
+    let mut data = metadata_value();
+    data["schemaVersion"] = json!(1);
+    data["vitePlusVersion"] = json!("1.2.0");
+    data
 }
 
 fn metadata() -> Metadata {
@@ -129,7 +139,7 @@ pub(crate) fn fixture() -> (TempDir, std::path::PathBuf) {
     .unwrap();
     fs::write(
         package.join("dist/completion/test.json"),
-        serde_json::to_vec(&metadata_value()).unwrap(),
+        serde_json::to_vec(&metadata_file()).unwrap(),
     )
     .unwrap();
     (temp, package.join("dist"))
@@ -185,7 +195,7 @@ fn finds_the_first_test_word_after_options_and_their_values() {
 fn reads_minimal_metadata_and_ignores_previous_display_fields() {
     let (temp, dist) = fixture();
     let minimal = read_metadata(&dist, temp.path()).unwrap();
-    let mut previous = metadata_value();
+    let mut previous = metadata_file();
     for option in previous["globalOptions"].as_array_mut().unwrap() {
         option["rawName"] = json!("Previous declaration");
         option["negated"] = json!(false);
@@ -255,7 +265,7 @@ fn rejects_missing_corrupt_unknown_or_oversized_metadata() {
         fs::write(&file, content).unwrap();
         assert!(read_metadata(&dist, temp.path()).is_none());
     }
-    let mut invalid = metadata_value();
+    let mut invalid = metadata_file();
     invalid["schemaVersion"] = json!(2);
     fs::write(&file, invalid.to_string()).unwrap();
     assert!(read_metadata(&dist, temp.path()).is_none());
@@ -348,12 +358,12 @@ fn maps_only_available_supported_commands_and_uses_selected_scope() {
 fn invalid_metadata_preserves_nonempty_original_completion() {
     let (temp, dist) = fixture();
     let file = dist.join("completion/test.json");
-    let mut unknown_schema = metadata_value();
+    let mut unknown_schema = metadata_file();
     unknown_schema["schemaVersion"] = json!(2);
-    let mut conflict = metadata_value();
+    let mut conflict = metadata_file();
     let duplicate = conflict["globalOptions"][0].clone();
     conflict["globalOptions"].as_array_mut().unwrap().push(duplicate);
-    let mut mismatch = metadata_value();
+    let mut mismatch = metadata_file();
     mismatch["vitestVersion"] = json!("0.0.0");
     for content in [
         None,

@@ -1,0 +1,56 @@
+{
+  "unknown root field": { "commands": [], "extra": true },
+  "unknown command field": { "commands": [{ "name": "run", "extra": true }] },
+  "unknown option field": {
+    "commands": [{ "name": "run", "options": [{ "flags": ["--foo"], "extra": true }] }]
+  },
+  "unknown positional field": {
+    "commands": [{ "name": "run", "positionals": [{ "name": "task", "extra": true }] }]
+  },
+  "null option hint": {
+    "commands": [
+      {
+        "name": "run",
+        "options": [{ "flags": ["--foo"], "valueMode": "required", "valueHint": null }]
+      }
+    ]
+  },
+  "null positional hint": {
+    "commands": [{ "name": "run", "positionals": [{ "name": "task", "valueHint": null }] }]
+  },
+  "unknown option provider": {
+    "commands": [
+      {
+        "name": "run",
+        "options": [{ "flags": ["--foo"], "valueMode": "required", "provider": "unknown" }]
+      }
+    ]
+  },
+  "null option provider": {
+    "commands": [
+      {
+        "name": "run",
+        "options": [{ "flags": ["--foo"], "valueMode": "required", "provider": null }]
+      }
+    ]
+  },
+  "unknown positional provider": {
+    "commands": [{ "name": "run", "positionals": [{ "name": "task", "provider": "unknown" }] }]
+  },
+  "object positional provider": {
+    "commands": [
+      { "name": "run", "positionals": [{ "name": "task", "provider": { "tasks": null } }] }
+    ]
+  },
+  "null positional provider": {
+    "commands": [{ "name": "run", "positionals": [{ "name": "task", "provider": null }] }]
+  },
+  "provider on a flag without a value": {
+    "commands": [
+      {
+        "name": "run",
+        "options": [{ "flags": ["--foo"], "valueMode": "none", "provider": "tasks" }]
+      }
+    ]
+  }
+}

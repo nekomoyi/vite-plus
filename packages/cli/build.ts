@@ -33,7 +33,10 @@ import { z } from 'zod';
 
 import { bundledModuleIds, generateLicenseFile } from '../../scripts/generate-license.js';
 import corePkg from '../core/package.json' with { type: 'json' };
-import { writeTestCompletionMetadata } from './build/completion-metadata.ts';
+import {
+  writeCliCompletionMetadata,
+  writeTestCompletionMetadata,
+} from './build/completion-metadata.ts';
 import { VITEST_VERSION } from './src/utils/constants.ts';
 import { errorMessage } from './src/utils/error.ts';
 import type { JsonObject, JsonValue } from './src/utils/json-value.ts';
@@ -156,18 +159,29 @@ const VITEST_TYPE_SPECIFIER_REWRITES: ReadonlyArray<readonly [string, string]> =
 ];
 
 const {
-  values: { ['skip-native']: skipNative, ['skip-ts']: skipTs, ['skip-format']: skipFormat },
+  values: {
+    ['skip-native']: skipNative,
+    ['skip-ts']: skipTs,
+    ['skip-format']: skipFormat,
+    ['skip-cli-completion-metadata']: skipCliCompletionMetadata,
+  },
 } = parseArgs({
   options: {
     ['skip-native']: { type: 'boolean', default: false },
     ['skip-ts']: { type: 'boolean', default: false },
     ['skip-format']: { type: 'boolean', default: false },
+    ['skip-cli-completion-metadata']: { type: 'boolean', default: false },
   },
   strict: false,
 });
 
 // Filter out custom flags before passing to NAPI CLI
-const customFlags = new Set(['--skip-native', '--skip-ts', '--skip-format']);
+const customFlags = new Set([
+  '--skip-native',
+  '--skip-ts',
+  '--skip-format',
+  '--skip-cli-completion-metadata',
+]);
 const napiArgs = process.argv.slice(2).filter((arg) => !customFlags.has(arg));
 
 if (!skipTs) {
@@ -217,6 +231,9 @@ if (!skipTs) {
   await syncTestPackageExports();
   await syncToolchainExports();
   await writeTestCompletionMetadata(projectDir, VITEST_VERSION);
+  if (!skipCliCompletionMetadata) {
+    await writeCliCompletionMetadata(projectDir);
+  }
 }
 await copyBundledDocs();
 await syncReadmeFromRoot();

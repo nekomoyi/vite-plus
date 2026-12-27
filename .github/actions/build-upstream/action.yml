@@ -108,7 +108,7 @@ runs:
     - name: Build vite-plus TypeScript for native binding formatting
       if: steps.native.outputs.build == 'true' && inputs.skip-binding != 'true'
       shell: bash
-      run: pnpm --filter vite-plus build-ts
+      run: pnpm --filter vite-plus build-ts --skip-cli-completion-metadata
 
     # Install zig + cargo-zigbuild for musl cross-compilation (napi-cross only supports gnu)
     - name: Add musl Rust target
@@ -275,8 +275,16 @@ runs:
     - name: Build vite-plus TypeScript packages
       shell: bash
       run: |
-        pnpm --filter=vite-plus build-ts
+        # Cross-built bindings cannot be loaded by the runner's Node.js.
+        args=()
+        if [[ "$SKIP_BINDING" == true || "$INPUTS_TARGET" == *musl* ]] ||
+           [[ "$RUNNER_ARCH:$INPUTS_TARGET" != X64:x86_64-* && "$RUNNER_ARCH:$INPUTS_TARGET" != ARM64:aarch64-* ]]; then
+          args+=(--skip-cli-completion-metadata)
+        fi
+        pnpm --filter=vite-plus build-ts "${args[@]}"
       env:
+        INPUTS_TARGET: ${{ inputs.target }}
+        SKIP_BINDING: ${{ inputs.skip-binding }}
         # Reuse metadata from the native build so consumer jobs do not
         # download a Rust toolchain and dependency sources to generate versions.
         VP_BUILD_CARGO_METADATA: ${{ inputs.skip-native == 'true' && format('{0}/packages/cli/binding/vite-plus.cargo-metadata.json', github.workspace) || '' }}

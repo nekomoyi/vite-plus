@@ -15,12 +15,17 @@ fn parse_package_manager(value: &str) -> Result<PackageManagerType, &'static str
 
 #[derive(Debug, Args)]
 struct CreateCliArgs {
-    #[arg(value_name = "TEMPLATE", help = "Builtin, local, or remote template name")]
+    #[arg(
+        value_name = "TEMPLATE",
+        value_hint = clap::ValueHint::AnyPath,
+        help = "Builtin, local, or remote template name"
+    )]
     template: Option<String>,
 
     #[arg(
         long,
         value_name = "DIR",
+        value_hint = clap::ValueHint::DirPath,
         help = "Target directory (with --transition: the package to update)"
     )]
     directory: Option<String>,
@@ -180,7 +185,7 @@ struct CreateCliArgs {
     template_args: Vec<String>,
 }
 
-fn create_command() -> Command {
+pub(super) fn create_command() -> Command {
     CreateCliArgs::augment_args(
         Command::new("vp create")
             .about("Use any builtin, local or remote template with Vite+.")

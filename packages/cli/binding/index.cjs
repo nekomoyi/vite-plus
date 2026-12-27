@@ -1147,6 +1147,7 @@ module.exports.documentationUrl = nativeBinding.documentationUrl;
 module.exports.downloadPackageManager = nativeBinding.downloadPackageManager;
 module.exports.effectivePackageManagerVersion = nativeBinding.effectivePackageManagerVersion;
 module.exports.ensureBlockingStdio = nativeBinding.ensureBlockingStdio;
+module.exports.exportCliCompletionMetadata = nativeBinding.exportCliCompletionMetadata;
 module.exports.findMonorepoRoot = nativeBinding.findMonorepoRoot;
 module.exports.findRetainedOxcPackages = nativeBinding.findRetainedOxcPackages;
 module.exports.findRetainedVitestPackages = nativeBinding.findRetainedVitestPackages;

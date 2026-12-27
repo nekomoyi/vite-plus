@@ -187,7 +187,7 @@ pub enum Commands {
     #[command(add = CommandOwnership::Delegated)]
     Check {
         /// Additional arguments
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, value_hint = ValueHint::FilePath)]
         args: Vec<String>,
     },
 

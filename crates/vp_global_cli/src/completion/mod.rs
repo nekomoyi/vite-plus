@@ -1,6 +1,8 @@
 #![warn(clippy::print_stdout, clippy::print_stderr)]
 
+mod cli_metadata;
 mod engine;
+mod metadata;
 mod path;
 mod providers;
 mod request;

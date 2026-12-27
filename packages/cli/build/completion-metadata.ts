@@ -1,9 +1,18 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import type { createCLI } from 'vitest/node';
+import { z } from 'zod';
+
+const maxMetadataSize = 1024 * 1024;
+
+function validFlag(flag: string): boolean {
+  return flag.startsWith('--')
+    ? flag.length - 2 <= 256 && /^--[A-Za-z0-9][A-Za-z0-9._-]*$/.test(flag)
+    : /^-[A-Za-z0-9]$/.test(flag);
+}
 
 type CLI = ReturnType<typeof createCLI>;
 
@@ -68,11 +77,7 @@ export function extractCompletionMetadata(
     if (
       !primary ||
       flags.length > 16 ||
-      flags.some((flag) =>
-        flag.startsWith('--')
-          ? flag.length - 2 > 256 || !/^--[A-Za-z0-9][A-Za-z0-9._-]*$/.test(flag)
-          : !/^-[A-Za-z0-9]$/.test(flag),
-      ) ||
+      flags.some((flag) => !validFlag(flag)) ||
       Buffer.byteLength(value.description ?? '') > 16_384
     ) {
       throw new Error(`Unsupported Vitest option declaration: ${value.rawName}`);
@@ -155,7 +160,7 @@ export function extractCompletionMetadata(
       }
     }
   }
-  if (Buffer.byteLength(JSON.stringify(metadata, null, 2) + '\n') > 1024 * 1024) {
+  if (Buffer.byteLength(JSON.stringify(metadata, null, 2) + '\n') > maxMetadataSize) {
     throw new Error('Vitest completion metadata exceeds schema limits');
   }
   return metadata;
@@ -176,7 +181,8 @@ async function readVersion(file: string): Promise<string> {
     !data ||
     typeof data !== 'object' ||
     !('version' in data) ||
-    typeof data.version !== 'string'
+    typeof data.version !== 'string' ||
+    data.version.length === 0
   ) {
     throw new Error(`Missing package version in ${file}`);
   }
@@ -203,5 +209,129 @@ export async function writeTestCompletionMetadata(
   const directory = join(packageDir, 'dist/completion');
   await mkdir(directory, { recursive: true });
   await writeFile(join(directory, 'test.json'), `${JSON.stringify(metadata, null, 2)}\n`);
+  return metadata;
+}
+
+const description = z
+  .string()
+  .refine((s) => Buffer.byteLength(s) <= 16_384)
+  .optional();
+const valueHint = z.enum(['dirPath', 'filePath', 'anyPath']).optional();
+const provider = z
+  .enum(['packages', 'dependencies', 'tasks', 'bins', 'envScopes', 'envVersions'])
+  .optional();
+const commandName = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/);
+const possibleValue = z.string().regex(/^[A-Za-z0-9._-]{1,256}$/);
+const cliOption = z
+  .strictObject({
+    flags: z.array(z.string().refine(validFlag)).min(1).max(16),
+    valueMode: z.enum(['none', 'required', 'optional']).optional(),
+    repeatable: z.boolean().optional(),
+    valueHint,
+    provider,
+    possibleValues: z.array(possibleValue).max(256).optional(),
+    description,
+  })
+  .refine(
+    (opt) =>
+      (opt.valueMode ?? 'none') !== 'none' ||
+      (!opt.valueHint && !opt.provider && !opt.possibleValues?.length),
+  );
+
+const positional = z.strictObject({
+  name: z.string().regex(/^[A-Za-z0-9_]{1,64}$/),
+  valueHint,
+  provider,
+  multiple: z.boolean().optional(),
+  last: z.boolean().optional(),
+  trailing: z.boolean().optional(),
+  description,
+});
+
+function unique(values: Array<string>): boolean {
+  return new Set(values).size === values.length;
+}
+
+// The binding currently delegates one level of subcommands (hooks and cache).
+const cliCommand = z.strictObject({
+  name: commandName,
+  aliases: z.array(commandName).max(16).optional(),
+  about: description,
+  options: z
+    .array(cliOption)
+    .max(2048)
+    .refine((opts) => unique(opts.flatMap((o) => o.flags)))
+    .optional(),
+  positionals: z
+    .array(positional)
+    .max(64)
+    .refine(
+      (args) =>
+        unique(args.map((a) => a.name)) &&
+        args.every(
+          (arg, i) =>
+            (i === args.length - 1 || !(arg.multiple || arg.last || arg.trailing)) &&
+            (!arg.trailing || (arg.multiple && !arg.last)),
+        ),
+    )
+    .optional(),
+});
+
+function uniqueCommands(commands: Array<z.infer<typeof cliCommand>>): boolean {
+  return unique(commands.flatMap((cmd) => [cmd.name, ...(cmd.aliases ?? [])]));
+}
+
+const cliSource = z.strictObject({
+  commands: z
+    .array(
+      cliCommand.extend({
+        subcommands: z.array(cliCommand).max(64).refine(uniqueCommands).optional(),
+      }),
+    )
+    .max(64)
+    .refine(uniqueCommands),
+});
+
+export function hostBindingPath(packageDir: string): string {
+  const { platform, arch } = process;
+  let suffix = `${platform}-${arch}`;
+  if (platform === 'linux') {
+    const { header } = z
+      .object({
+        header: z.object({ glibcVersionRuntime: z.string().optional() }),
+      })
+      .parse(process.report.getReport());
+    suffix += header.glibcVersionRuntime ? '-gnu' : '-musl';
+  } else if (platform === 'win32') {
+    suffix += '-msvc';
+  }
+  return resolve(packageDir, 'binding', `vite-plus.${suffix}.node`);
+}
+
+export async function writeCliCompletionMetadata(packageDir: string) {
+  // The generated loader can fall back to an installed binding from another release.
+  const require = createRequire(import.meta.url);
+  const binding = z
+    .object({
+      exportCliCompletionMetadata: z.function({ output: z.string() }),
+    })
+    .parse(require(hostBindingPath(packageDir)));
+  return writeCliCompletionMetadataFromJson(packageDir, binding.exportCliCompletionMetadata());
+}
+
+export async function writeCliCompletionMetadataFromJson(packageDir: string, rawJson: string) {
+  const result = cliSource.safeParse(JSON.parse(rawJson));
+  if (!result.success) {
+    throw new Error(`Invalid CLI completion metadata: ${result.error.message}`);
+  }
+  const vitePlusVersion = await readVersion(join(packageDir, 'package.json'));
+  const metadata = { schemaVersion: 1, vitePlusVersion, commands: result.data.commands };
+  const json = JSON.stringify(metadata, null, 2) + '\n';
+  if (Buffer.byteLength(json) > maxMetadataSize) {
+    throw new Error('CLI completion metadata exceeds schema limits');
+  }
+  const directory = join(packageDir, 'dist/completion');
+  await mkdir(directory, { recursive: true });
+  await writeFile(join(directory, 'cli.json'), json);
   return metadata;
 }

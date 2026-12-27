@@ -3,24 +3,17 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs,
     path::Path,
 };
 
 use clap::{Arg, ArgAction, Command, ValueHint};
 use oxc_resolver::{ResolveOptions, Resolver};
 use serde::Deserialize;
+use vp_shared::completion_metadata::ValueMode;
+
+use super::metadata;
 
 const SUBCOMMANDS: &[&str] = &["run", "watch", "dev", "related", "bench", "list", "doctor"];
-const MAX_METADATA_SIZE: u64 = 1024 * 1024;
-
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-enum ValueMode {
-    None,
-    Required,
-    Optional,
-}
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -40,8 +33,6 @@ struct CommandMetadata {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Metadata {
-    schema_version: u32,
-    vite_plus_version: String,
     vitest_version: String,
     global_options: Vec<OptionMetadata>,
     commands: Vec<CommandMetadata>,
@@ -95,19 +86,8 @@ pub(crate) fn first_test_word<'a>(
 }
 
 fn read_metadata(scripts_dir: &Path, cwd: &Path) -> Option<Metadata> {
-    // Node resolves dependency lookups from the real package location (not pnpm's link).
-    let scripts_dir = fs::canonicalize(scripts_dir).ok()?;
-    let path = scripts_dir.join("completion/test.json");
-    if fs::metadata(&path).ok()?.len() > MAX_METADATA_SIZE {
-        return None;
-    }
-    let metadata: Metadata = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
-    if metadata.schema_version != 1 || !valid_metadata(&metadata) {
-        return None;
-    }
-    let package = read_package(scripts_dir.parent()?.join("package.json").as_path())?;
-    if package["name"] != "vite-plus" || package["version"].as_str()? != metadata.vite_plus_version
-    {
+    let (scripts_dir, metadata) = metadata::read_metadata::<Metadata>(scripts_dir, "test.json")?;
+    if !valid_metadata(&metadata) {
         return None;
     }
     // Mirror resolveBundled: require/node conditions, CLI dependency before cwd.
@@ -119,25 +99,8 @@ fn read_metadata(scripts_dir: &Path, cwd: &Path) -> Option<Metadata> {
         .resolve(&scripts_dir, "vitest/package.json")
         .or_else(|_| resolver.resolve(cwd, "vitest/package.json"))
         .ok()?;
-    let vitest = read_package(resolved.path())?;
-    if vitest["name"] != "vitest" || vitest["version"].as_str()? != metadata.vitest_version {
-        return None;
-    }
-    Some(metadata)
-}
-
-fn read_package(path: &Path) -> Option<serde_json::Value> {
-    serde_json::from_slice(&fs::read(path).ok()?).ok()
-}
-
-fn valid_flag(flag: &str) -> bool {
-    if let Some(name) = flag.strip_prefix("--") {
-        name.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
-            && name.len() <= 256
-            && name.bytes().all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
-    } else {
-        flag.len() == 2 && flag.starts_with('-') && flag.as_bytes()[1].is_ascii_alphanumeric()
-    }
+    metadata::matches_package(resolved.path(), "vitest", &metadata.vitest_version)
+        .then_some(metadata)
 }
 
 fn valid_metadata(metadata: &Metadata) -> bool {
@@ -156,11 +119,8 @@ fn valid_metadata(metadata: &Metadata) -> bool {
 fn valid_options(options: &[OptionMetadata]) -> bool {
     options.len() <= 2048
         && options.iter().all(|option| {
-            !option.flags.is_empty()
-                && option.flags.len() <= 16
+            metadata::valid_option(&option.flags, &option.description)
                 && option.flags.iter().any(|flag| flag.starts_with("--"))
-                && option.flags.iter().all(|flag| valid_flag(flag))
-                && option.description.len() <= 16384
         })
 }
 
@@ -238,7 +198,7 @@ fn test_command(metadata: &Metadata, args: &[String]) -> Option<Command> {
     };
     let root_options = merged_options(metadata, scope)?;
     let pending = if selected.is_none() { pending_optional(&root_options, args) } else { None };
-    let mut root = option_command("test", &root_options, pending)?;
+    let mut root = option_command("test", &root_options, pending);
     // A word such as `list` in `--project list` is a value, not a subcommand.
     // Expose subcommands only in the first position or for the selected command.
     let offer_commands = args.len() <= 1 && !first.is_some_and(|word| word.starts_with('-'));
@@ -255,7 +215,7 @@ fn test_command(metadata: &Metadata, args: &[String]) -> Option<Command> {
         } else {
             None
         };
-        root = root.subcommand(option_command(&command.name, &options, pending)?);
+        root = root.subcommand(option_command(&command.name, &options, pending));
     }
     Some(root)
 }
@@ -306,44 +266,29 @@ fn pending_optional<'a>(options: &[&'a OptionMetadata], args: &[String]) -> Opti
         .map(String::as_str)
 }
 
-fn option_command(
-    name: &str,
-    options: &[&OptionMetadata],
-    pending: Option<&str>,
-) -> Option<Command> {
+fn option_command(name: &str, options: &[&OptionMetadata], pending: Option<&str>) -> Command {
     let mut command = Command::new(name.to_owned())
         .disable_help_flag(true)
         .disable_version_flag(true)
         .disable_help_subcommand(true);
     for option in options {
-        let longs: Vec<_> =
-            option.flags.iter().filter_map(|flag| flag.strip_prefix("--")).collect();
-        let id = option.flags.iter().find(|flag| flag.starts_with("--"))?;
-        let mut arg =
-            Arg::new(id.clone()).long(longs[0].to_owned()).help(option.description.clone());
-        for long in &longs[1..] {
-            arg = arg.visible_alias((*long).to_owned());
-        }
-        for (index, short) in option.flags.iter().filter(|flag| !flag.starts_with("--")).enumerate()
-        {
-            let short = short.chars().nth(1)?;
-            arg = if index == 0 { arg.short(short) } else { arg.visible_short_alias(short) };
-        }
-        arg = match option.value_mode {
+        let arg = metadata::option_arg(&option.flags, &option.description);
+        let pending_value = pending == Some(arg.get_id().as_str());
+        let arg = match option.value_mode {
             ValueMode::None => arg.action(ArgAction::Count),
             ValueMode::Required => {
                 arg.num_args(1).action(ArgAction::Append).value_hint(ValueHint::Other)
             }
             ValueMode::Optional => arg
-                .num_args(if pending == Some(id) { 1..=1 } else { 0..=1 })
+                .num_args(if pending_value { 1..=1 } else { 0..=1 })
                 .action(ArgAction::Append)
                 .value_hint(ValueHint::Other),
         };
         command = command.arg(arg);
     }
-    Some(command.arg(
+    command.arg(
         Arg::new("filters").num_args(0..).action(ArgAction::Append).value_hint(ValueHint::Other),
-    ))
+    )
 }
 
 #[cfg(test)]

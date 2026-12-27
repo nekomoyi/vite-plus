@@ -4464,6 +4464,9 @@ export declare function effectivePackageManagerVersion(
 /** Re-enable blocking stdio after Node.js has initialized its lazy standard streams. */
 export declare function ensureBlockingStdio(): void;
 
+/** Export the local command declarations for the CLI package build. */
+export declare function exportCliCompletionMetadata(): string;
+
 /**
  * Find the monorepo root containing `cwd` with the same rules as `vp run` and `vp install`.
  *

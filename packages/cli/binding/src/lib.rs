@@ -68,6 +68,12 @@ pub fn init() {
     }));
 }
 
+/// Export the local command declarations for the CLI package build.
+#[napi]
+pub fn export_cli_completion_metadata() -> String {
+    cli::completion_metadata::export_cli_completion_metadata_json()
+}
+
 /// Re-enable blocking stdio after Node.js has initialized its lazy standard streams.
 #[napi]
 pub fn ensure_blocking_stdio() {

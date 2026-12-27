@@ -14,7 +14,7 @@ rolldown = ["dep:rolldown_binding"]
 [dependencies]
 anyhow = { workspace = true }
 async-trait = { workspace = true }
-clap = { workspace = true, features = ["derive"] }
+clap = { workspace = true, features = ["derive", "unstable-ext"] }
 cow-utils = { workspace = true }
 dunce = { workspace = true }
 rustc-hash = { workspace = true }
@@ -35,7 +35,7 @@ vp_error = { workspace = true }
 vp_migration = { workspace = true }
 vp_pm_cli = { workspace = true }
 vt_path = { workspace = true }
-vp_shared = { workspace = true, features = ["local-vite-plus"] }
+vp_shared = { workspace = true, features = ["local-vite-plus", "completion-clap"] }
 vp_static_config = { workspace = true }
 vp_toolchain = { workspace = true }
 vt_str = { workspace = true }
