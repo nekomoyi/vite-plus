@@ -3,9 +3,11 @@
 mod bash;
 mod bash_lexer;
 mod fish;
+pub(super) mod nu;
+mod powershell;
 mod zsh;
 
-use clap_complete::env::{Elvish, EnvCompleter, Powershell};
+use clap_complete::env::{Elvish, EnvCompleter};
 use std::env;
 
 use super::{
@@ -21,6 +23,7 @@ pub(super) enum ShellDialect {
     Bash,
     Zsh,
     Fish,
+    Nu,
     PowerShell,
     Elvish,
 }
@@ -39,6 +42,7 @@ impl ShellDialect {
             "bash" => Some(Self::Bash),
             "zsh" => Some(Self::Zsh),
             "fish" => Some(Self::Fish),
+            "nu" | "nushell" => Some(Self::Nu),
             "pwsh" | "powershell" | "powershell_ise" => Some(Self::PowerShell),
             "elvish" => Some(Self::Elvish),
             _ => None,
@@ -54,8 +58,11 @@ impl ShellDialect {
         }
         let native = match self {
             Self::Bash => env::var_os("_VP_COMP_LINE").is_some(),
-            Self::PowerShell | Self::Elvish => false,
-            Self::Zsh | Self::Fish => env::var_os("_VP_COMPLETE_INDEX").is_some(),
+            Self::Elvish => false,
+            _ => {
+                env::var_os("_VP_COMPLETE_INDEX").is_some()
+                    || (self == Self::Nu && env::var_os("COMP_LINE").is_some())
+            }
         };
         Some(if native { Transport::Native } else { Transport::Legacy })
     }
@@ -68,11 +75,12 @@ impl ShellDialect {
                 .replace("__VP_EXE__", &setup::escape_posix_double_quoted_string(exe)),
             Self::Fish => include_str!("hooks/fish.fish")
                 .replace("__VP_EXE__", &setup::escape_fish_double_quoted_string(exe)),
-            Self::PowerShell | Self::Elvish => {
+            Self::Nu => nu::registration(&setup::escape_nu_double_quoted_string(exe)),
+            Self::PowerShell => include_str!("hooks/pwsh.ps1")
+                .replace("__VP_EXE__", &setup::escape_powershell_single_quoted_string(exe)),
+            Self::Elvish => {
                 let mut buf = Vec::new();
-                let shell: &dyn EnvCompleter =
-                    if self == Self::PowerShell { &Powershell } else { &Elvish };
-                shell.write_registration("VP_COMPLETE", "vp", "vp", exe, &mut buf).ok()?;
+                Elvish.write_registration("VP_COMPLETE", "vp", "vp", exe, &mut buf).ok()?;
                 String::from_utf8(buf).ok()?
             }
         })
@@ -88,6 +96,8 @@ impl ShellDialect {
                 Self::Fish if expanded && i != index => continue,
                 Self::Fish => fish::unquote(word, true),
                 Self::Zsh => fish::unquote(word, false),
+                Self::Nu => nu::unquote(word),
+                Self::PowerShell => powershell::unquote(word),
                 _ => unreachable!(),
             };
             if i == index {
@@ -126,9 +136,22 @@ impl ShellDialect {
         if self == Self::Bash {
             return bash::complete(cwd);
         }
-        let index = env::var("_VP_COMPLETE_INDEX").ok()?.parse().ok()?;
+        let index = if self == Self::Nu && env::var_os("_VP_COMPLETE_INDEX").is_none() {
+            let line = env::var("COMP_LINE").ok()?;
+            let point = env::var("COMP_POINT").ok()?.parse().ok()?;
+            words = nu::tokenize(line.get(..point).unwrap_or(&line));
+            words.len().checked_sub(1)?
+        } else {
+            env::var("_VP_COMPLETE_INDEX").ok()?.parse().ok()?
+        };
         if index == 0 || index > words.len() {
             return None;
+        }
+        if self == Self::PowerShell
+            && let Some(current) = words.get_mut(index)
+            && let Ok(raw) = env::var("_VP_PWSH_RAW_CUR")
+        {
+            *current = raw;
         }
         let literal_tilde = self.decode_words(&mut words, index);
         let request = Request::new(words, index, cwd)?;
@@ -152,6 +175,8 @@ impl ShellDialect {
         Some(match self {
             Self::Zsh => zsh::render(&response, literal_tilde),
             Self::Fish => fish::render(&response.candidates),
+            Self::Nu => nu::render(&response.candidates, literal_tilde),
+            Self::PowerShell => powershell::render(&response.candidates, literal_tilde),
             _ => unreachable!(),
         })
     }
@@ -195,9 +220,9 @@ mod tests {
             assert_eq!(ShellDialect::Bash.handle(&args).unwrap(), "asc|desc");
             assert_eq!(vt_path::current_dir().unwrap(), cwd);
         });
-        EnvConfig::with_vars([("_VP_COMPLETE_INDEX", "3")], |_| {
+        EnvConfig::with_vars([("_VP_COMPLETE_INDEX", "3"), ("_VP_PWSH_RAW_CUR", "scr")], |_| {
             let args = ["vp", "--", "vp", "-Cmissing", "run", "scr"].map(str::to_owned);
-            assert_eq!(ShellDialect::Fish.handle(&args).unwrap(), "");
+            assert_eq!(ShellDialect::PowerShell.handle(&args).unwrap(), "");
             assert_eq!(vt_path::current_dir().unwrap(), cwd);
         });
     }
@@ -248,6 +273,7 @@ mod tests {
             ("/bin/bash", Bash),
             ("PwSh.exe", PowerShell),
             (r"C:\bin\powershell_ise.exe", PowerShell),
+            ("nushell", Nu),
         ] {
             assert_eq!(ShellDialect::parse(name), Some(shell));
         }

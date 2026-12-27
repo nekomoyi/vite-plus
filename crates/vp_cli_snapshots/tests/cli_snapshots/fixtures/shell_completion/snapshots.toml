@@ -42,3 +42,32 @@ steps = [
   ["fish", "--no-config", "scripts/fish.fish"],
   ["vpt", "stat-file", "invoked", "--assert", "missing"],
 ]
+
+[[case]]
+name = "nu"
+vp = "global"
+skip-platforms = ["windows"]
+requires = ["nu"]
+seed-runtime = false
+steps = [
+  { argv = ["vpt", "mkdir", "-p", "node_modules/.bin"], snapshot = false },
+  { argv = ["vpt", "cp", "scripts/shadow.sh", "node_modules/.bin/vp"], snapshot = false },
+  { argv = ["vpt", "chmod", "+x", "node_modules/.bin/vp"], snapshot = false },
+  { argv = ["vpt", "cp", "$VP_HOME/env.nu", "env.nu"], snapshot = false },
+  ["nu", "-n", "scripts/nu.nu"],
+  ["vpt", "stat-file", "invoked", "--assert", "missing"],
+]
+
+[[case]]
+name = "pwsh"
+vp = "global"
+skip-platforms = ["windows"]
+requires = ["pwsh"]
+seed-runtime = false
+steps = [
+  { argv = ["vpt", "mkdir", "-p", "node_modules/.bin"], snapshot = false },
+  { argv = ["vpt", "cp", "scripts/shadow.sh", "node_modules/.bin/vp"], snapshot = false },
+  { argv = ["vpt", "chmod", "+x", "node_modules/.bin/vp"], snapshot = false },
+  ["pwsh", "-NoLogo", "-NoProfile", "-NonInteractive", "-File", "scripts/pwsh.ps1"],
+  ["vpt", "stat-file", "invoked", "--assert", "missing"],
+]

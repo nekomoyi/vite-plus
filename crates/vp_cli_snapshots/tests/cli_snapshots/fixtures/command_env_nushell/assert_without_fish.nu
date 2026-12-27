@@ -1,20 +1,18 @@
-# Nushell 0.116 shows no suggestions when a parameter completer fails. Without fish, the
-# completers must return null so that file completion answers instead (#3272).
-let lines = ["vp ", "vpr "]
 let path = $env.PATH | where { not ($in | path join fish | path exists) }
-let script = $"source env.nu
-($lines | to nuon) | each {|line| $line | commandline complete } | to json --raw"
-let result = with-env { PATH: $path } { ^$nu.current-exe -n -c $script | complete }
-if $result.exit_code != 0 {
-  error make { msg: $"completion failed: ($result.stderr)" }
+let script = 'source env.nu; ["vp " "vpr "] | each { $in | commandline complete } | to json --raw'
+def query [path, script] {
+    let result = with-env { PATH: $path } { ^$nu.current-exe -n -c $script | complete }
+    if $result.exit_code != 0 { error make { msg: $"completion failed: ($result.stderr)" } }
+    $result.stdout | from json
 }
-
-let completions = $result.stdout | from json
-for index in [0 1] {
-  let values = $completions | get $index
-  if "env.nu" not-in $values {
-    error make { msg: $"`($lines | get $index)` did not fall back to file completion without fish, got: ($values)" }
-  }
+let native = query $path $script
+if "env" not-in $native.0 or "--filter" not-in $native.1 {
+    error make { msg: $"missing native completions: ($native)" }
 }
-
+mv bin/vp bin/vp-disabled
+for values in (query $path $script) {
+    if "env.nu" not-in $values {
+        error make { msg: $"missing file fallback: ($values)" }
+    }
+}
 print "Nushell completer checks without fish passed"

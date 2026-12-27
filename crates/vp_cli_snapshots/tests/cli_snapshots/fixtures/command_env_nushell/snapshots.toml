@@ -36,7 +36,7 @@ steps = [
 name = "command_env_nushell_completer_input"
 vp = "global"
 skip-platforms = ["windows"]
-requires = ["nu", "fish"]
+requires = ["nu"]
 steps = [
   { argv = ["vp", "env", "setup", "--refresh"], envs = [["VP_HOME", "${workspace}/home"]], snapshot = false },
   { argv = ["vpt", "cp", "assert_completion.nu", "home/assert_completion.nu"], snapshot = false },
@@ -51,5 +51,5 @@ requires = ["nu"]
 steps = [
   { argv = ["vp", "env", "setup", "--refresh"], envs = [["VP_HOME", "${workspace}/home"]], snapshot = false },
   { argv = ["vpt", "cp", "assert_without_fish.nu", "home/assert_without_fish.nu"], snapshot = false },
-  { argv = ["nu", "assert_without_fish.nu"], cwd = "home", comment = "without fish on PATH, env.nu completers return null so Nushell 0.116 falls back to file completion (#3272)", envs = [["VP_HOME", "${workspace}/home"]] },
+  { argv = ["nu", "assert_without_fish.nu"], cwd = "home", comment = "Nushell completes without Fish and falls back to files when the pinned vp disappears (#3272)", envs = [["VP_HOME", "${workspace}/home"]] },
 ]
