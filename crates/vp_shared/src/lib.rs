@@ -6,6 +6,7 @@
 
 mod args;
 mod atomic_file;
+pub mod completion_metadata;
 mod dirs;
 mod documentation;
 mod env_config;
