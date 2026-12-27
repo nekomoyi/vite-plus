@@ -8,8 +8,8 @@ mod tasks;
 mod vitest;
 
 use shells::ShellDialect;
-use std::{env, process::ExitCode};
-use vp_shared::output::print_stdout;
+use std::{env, fs, path::PathBuf, process::ExitCode};
+use vp_shared::{EnvConfig, output::print_stdout};
 
 #[cfg(unix)]
 pub(crate) use vitest::first_test_word;
@@ -33,10 +33,37 @@ pub(crate) fn try_handle_completion(args: &[String]) -> Option<ExitCode> {
     Some(ExitCode::SUCCESS)
 }
 
+// Keep the public link across upgrades. Only trust a link that currently
+// points at this executable, never a command found by searching PATH.
+fn resolve_pinned_exe() -> Option<PathBuf> {
+    let exe = env::current_exe().ok()?;
+    let target = fs::canonicalize(&exe).ok()?;
+    let dirs = &EnvConfig::get().dirs;
+    let public = dirs.bin.join(vp_shared::VP_BINARY_NAME);
+    let managed = crate::commands::global::install::package_shim_target();
+    #[cfg(unix)]
+    {
+        let brew = crate::homebrew::current().and_then(|h| h.public_binary());
+        for path in [Some(public), brew, Some(managed)].into_iter().flatten() {
+            if fs::canonicalize(&path).is_ok_and(|p| p == target)
+                && !request::is_local_bin(path.as_path())
+            {
+                return Some(path.as_path().to_owned());
+            }
+        }
+    }
+    #[cfg(windows)]
+    if dirs.owns_windows_trampoline(public.as_path())
+        && fs::canonicalize(&managed).is_ok_and(|p| p == target)
+    {
+        return Some(public.as_path().to_owned());
+    }
+    (exe.is_absolute() && !request::is_local_bin(&exe)).then_some(exe)
+}
+
 #[cfg(test)]
 mod dispatch_tests {
     use super::*;
-    use vp_shared::EnvConfig;
 
     #[test]
     fn disabled_completion_ignores_the_payload() {
@@ -48,5 +75,34 @@ mod dispatch_tests {
         EnvConfig::with_vars([("VP_COMPLETE", "unknown")], |_| {
             assert_eq!(try_handle_completion(&["vp".into()]), Some(ExitCode::FAILURE));
         });
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn registration_keeps_the_public_symlink_across_upgrades() {
+        use std::os::unix::fs::symlink;
+        let home = tempfile::tempdir().unwrap();
+        EnvConfig::with_vars(
+            [
+                (vp_shared::env_vars::VP_HOME, home.path().as_os_str()),
+                ("_CLAP_COMPLETE_INDEX", "3".as_ref()),
+                ("VP_COMPLETE", "bash".as_ref()),
+                (vp_shared::env_vars::VP_SELF_SETUP_NO_MODIFY_PATH, "1".as_ref()),
+            ],
+            |config| {
+                fs::create_dir_all(&config.dirs.bin).unwrap();
+                let path = config.dirs.bin.join("vp");
+                symlink(env::current_exe().unwrap(), &path).unwrap();
+                let pinned = resolve_pinned_exe().unwrap();
+                assert_eq!(pinned, path.as_path());
+                assert!(enabled());
+                let script = ShellDialect::Bash.handle(&["vp".into()]).unwrap();
+                assert!(script.contains(pinned.to_str().unwrap()));
+                fs::remove_file(&path).unwrap();
+                symlink("next", &path).unwrap();
+                assert_eq!(fs::read_link(pinned).unwrap(), std::path::Path::new("next"));
+                assert_ne!(resolve_pinned_exe().unwrap(), path.as_path());
+            },
+        );
     }
 }

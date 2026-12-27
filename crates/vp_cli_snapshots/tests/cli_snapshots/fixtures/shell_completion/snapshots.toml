@@ -1,0 +1,44 @@
+[[case]]
+name = "bash"
+vp = "global"
+skip-platforms = ["windows"]
+requires = ["bash"]
+seed-runtime = false
+steps = [
+  { argv = ["vpt", "mkdir", "-p", "node_modules/.bin"], snapshot = false },
+  { argv = ["vpt", "cp", "scripts/shadow.sh", "node_modules/.bin/vp"], snapshot = false },
+  { argv = ["vpt", "chmod", "+x", "node_modules/.bin/vp"], snapshot = false },
+  { argv = ["vpt", "cp", "scripts/shadow.sh", "node_modules/.bin/compopt"], snapshot = false },
+  { argv = ["vpt", "chmod", "+x", "node_modules/.bin/compopt"], snapshot = false },
+  ["bash", "--noprofile", "--norc", "scripts/bash.sh"],
+  ["vpt", "stat-file", "invoked", "--assert", "missing"],
+]
+
+[[case]]
+name = "zsh"
+vp = "global"
+skip-platforms = ["windows"]
+requires = ["zsh"]
+seed-runtime = false
+steps = [
+  { argv = ["vp", "--", "vpr", ""], envs = [["VP_COMPLETE", "zsh"], ["_VP_COMPLETE_INDEX", "1"]] },
+  { argv = ["vpt", "mkdir", "-p", "node_modules/.bin"], snapshot = false },
+  { argv = ["vpt", "cp", "scripts/shadow.sh", "node_modules/.bin/vp"], snapshot = false },
+  { argv = ["vpt", "chmod", "+x", "node_modules/.bin/vp"], snapshot = false },
+  ["zsh", "-f", "scripts/zsh.zsh"],
+  ["vpt", "stat-file", "invoked", "--assert", "missing"],
+]
+
+[[case]]
+name = "fish"
+vp = "global"
+skip-platforms = ["windows"]
+requires = ["fish"]
+seed-runtime = false
+steps = [
+  { argv = ["vpt", "mkdir", "-p", "node_modules/.bin"], snapshot = false },
+  { argv = ["vpt", "cp", "scripts/shadow.sh", "node_modules/.bin/vp"], snapshot = false },
+  { argv = ["vpt", "chmod", "+x", "node_modules/.bin/vp"], snapshot = false },
+  ["fish", "--no-config", "scripts/fish.fish"],
+  ["vpt", "stat-file", "invoked", "--assert", "missing"],
+]

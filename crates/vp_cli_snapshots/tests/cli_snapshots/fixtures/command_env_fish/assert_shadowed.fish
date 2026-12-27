@@ -47,8 +47,11 @@ if test "$VP_NODE_VERSION" != "22.23.4"
     exit 1
 end
 
-# The vp completion is out of scope: clap_complete registers it with bare `complete` and
-# `commandline`, so the user functions above replace it.
+set -l commands (builtin complete -C "vp en" | builtin string split -f1 \t)
+if not builtin contains -- env $commands
+    echo "vp completion did not suggest env, got: $commands"
+    exit 1
+end
 set -l candidates (builtin complete -C "vpr b" | string split -f1 \t)
 if not builtin contains -- build $candidates
     echo "vpr completion did not suggest build, got: $candidates"

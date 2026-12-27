@@ -849,8 +849,7 @@ const ENV_TEMPLATE_POSIX: &str = include_str!("setup/posix.sh");
 // Fish env file with vp wrapper function.
 // Every built-in that a user function can shadow carries `builtin`: fish runs a function before
 // the built-in with the same name, so a user `count` function would otherwise make `vp env use`
-// report success without setting VP_NODE_VERSION (#3128). The `vp` completion that clap_complete
-// registers calls bare `commandline`, as fish's own completions do, so this file cannot protect it.
+// report success without setting VP_NODE_VERSION (#3128).
 const ENV_TEMPLATE_FISH: &str = include_str!("setup/fish.fish");
 
 // Nushell env file with vp wrapper function.
@@ -2530,18 +2529,8 @@ mod tests {
                     "env.ps1 file should contain completion for PowerShell"
                 );
 
-                assert!(
-                    env_content.contains("compdef _vpr_complete vpr"),
-                    "env should have vpr completion for zsh"
-                );
-                assert!(
-                    env_content.contains("eval '") && env_content.contains("_vpr_complete() {"),
-                    "env should wrap zsh-specific code in eval"
-                );
-                assert!(
-                    fish_content.contains("complete -c vpr"),
-                    "env.fish should have vpr completion"
-                );
+                assert!(!env_content.contains("_vpr_complete"));
+                assert!(!fish_content.contains("__vpr_complete"));
                 assert!(
                     ps1_content.contains("Register-ArgumentCompleter -Native -CommandName vpr"),
                     "env.ps1 should have vpr completion"
@@ -2562,8 +2551,7 @@ mod tests {
             let ps1_content =
                 render_env_content(EnvShell::Powershell, &config, NuSyntax::BuiltinSigil);
 
-            assert!(posix_content.contains("if (( CURRENT >= 4 )); then"));
-            assert!(posix_content.contains("if (( CURRENT >= 3 )); then"));
+            assert!(posix_content.contains("VP_COMPLETE=zsh command vp"));
             assert!(nu_content.contains(r#"-C=?(?:"[^"]*"|\x27[^\x27]*\x27|\S+)"#));
             assert!(VP_WRAPPER_PS1.contains(r#""$($args[0])" -like "-C?*""#));
             assert!(!VP_WRAPPER_PS1.contains("$args[0].StartsWith"));
@@ -2696,77 +2684,6 @@ echo ok
                     String::from_utf8_lossy(&output.stderr)
                 );
             }
-        });
-    }
-
-    #[test]
-    #[cfg(unix)]
-    fn test_zsh_vpr_completion_preserves_cursor_before_inserted_run() {
-        use std::{os::unix::fs::PermissionsExt, process::Command};
-
-        if Command::new("zsh").arg("-c").arg("exit 0").status().is_err() {
-            return;
-        }
-
-        let temp_dir = TempDir::new().unwrap();
-        let home = AbsolutePathBuf::new(temp_dir.path().to_path_buf()).unwrap();
-        let bin_dir = home.join("bin");
-        std::fs::create_dir_all(&bin_dir).unwrap();
-        let fake_vp = bin_dir.join("vp");
-        std::fs::write(
-            &fake_vp,
-            "#!/bin/sh\nif [ -n \"$VP_COMPLETE\" ]; then exit 0; fi\nexit 88\n",
-        )
-        .unwrap();
-        let mut permissions = std::fs::metadata(&fake_vp).unwrap().permissions();
-        permissions.set_mode(0o755);
-        std::fs::set_permissions(&fake_vp, permissions).unwrap();
-
-        vp_shared::EnvConfig::with_vars(test_env_vars(temp_dir.path(), temp_dir.path()), |_| {
-            let env_file = home.join("env");
-            std::fs::write(
-                &env_file,
-                render_env_content(
-                    EnvShell::Posix,
-                    &vp_shared::EnvConfig::get(),
-                    NuSyntax::BuiltinSigil,
-                ),
-            )
-            .unwrap();
-
-            let output = Command::new("zsh")
-                .arg("-c")
-                .arg(
-                    r#"compdef() { : }
-typeset -A _comps
-capture() { print -r -- "$CURRENT|${words[1]}|${words[2]-}|${words[3]-}|${words[4]-}|${words[5]-}" }
-_comps[vp]=capture
-. "$1"
-words=(vpr -C "" build)
-CURRENT=3
-_vpr_complete
-words=(vpr -C dir build)
-CURRENT=4
-_vpr_complete
-words=(vpr -Cdir build)
-CURRENT=2
-_vpr_complete
-setopt no_unset
-words=(vpr)
-CURRENT=1
-_vpr_complete
-"#,
-                )
-                .arg("test-zsh-vpr-completion")
-                .arg(env_file.as_path())
-                .env("HOME", temp_dir.path())
-                .output()
-                .unwrap();
-            assert!(output.status.success(), "zsh completion script should run");
-            assert_eq!(
-                String::from_utf8(output.stdout).unwrap(),
-                "3|vp|-C||run|build\n5|vp|-C|dir|run|build\n2|vp|-Cdir|run|build|\n1|vp|run|||\n"
-            );
         });
     }
 }

@@ -13,6 +13,7 @@ The installed Zsh functions complete vp run and vpr -C without Node.js
 ```
 review-root
 review-web
+directory at cursor 3
 ```
 
 ## `vpt stat-file $VP_HOME/js_runtime/node --assert missing`

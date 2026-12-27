@@ -11,16 +11,16 @@ set -gx PATH "__VP_BIN__" $PATH "__VP_FALLBACK_BIN__"
 # which sets/unsets VP_NODE_VERSION in the current shell session.
 function vp
     set -l __vp_command_index 1
-    if test (builtin count $argv) -ge 1
-        if test "$argv[1]" = "-C"
+    if builtin test (builtin count $argv) -ge 1
+        if builtin test "$argv[1]" = "-C"
             set __vp_command_index 3
-        else if string match -qr '^-C.+' -- "$argv[1]"
+        else if builtin string match -qr '^-C.+' -- "$argv[1]"
             set __vp_command_index 2
         end
     end
     set -l __vp_next_index (builtin math $__vp_command_index + 1)
 
-    if test (builtin count $argv) -ge $__vp_next_index; and test "$argv[$__vp_command_index]" = "env"; and test "$argv[$__vp_next_index]" = "use"
+    if builtin test (builtin count $argv) -ge $__vp_next_index; and builtin test "$argv[$__vp_command_index]" = "env"; and builtin test "$argv[$__vp_next_index]" = "use"
         if builtin contains -- -h $argv; or builtin contains -- --help $argv
             command vp $argv; return
         end
@@ -28,7 +28,7 @@ function vp
         set -lx VP_SHELL fish
         set -l __vp_out (command vp $argv); or return $status
         for __vp_command in $__vp_out
-            eval $__vp_command; or return $status
+            builtin eval $__vp_command; or return $status
         end
         return 0
     else
@@ -36,26 +36,4 @@ function vp
     end
 end
 
-# Dynamic shell completion for fish
-VP_COMPLETE=fish command vp | builtin source
-
-function __vpr_complete
-    set -l tokens (builtin commandline --current-process --tokenize --cut-at-cursor)
-    set -l current (builtin commandline --current-token)
-    set -l args $tokens[2..]
-    set -l translated vp
-    if test (builtin count $args) -eq 0; and string match -qr '^-C' -- "$current"
-        # Keep completing the global -C option until its value is finished.
-    else if test (builtin count $args) -ge 1; and test "$args[1]" = "-C"
-        set -a translated -C
-        if test (builtin count $args) -ge 2
-            set -a translated "$args[2]" run $args[3..]
-        end
-    else if test (builtin count $args) -ge 1; and string match -qr '^-C.+' -- "$args[1]"
-        set -a translated "$args[1]" run $args[2..]
-    else
-        set -a translated run $args
-    end
-    VP_COMPLETE=fish command vp -- $translated $current
-end
-builtin complete -c vpr --keep-order --exclusive --arguments "(__vpr_complete)"
+VP_COMPLETE=fish command vp 2>/dev/null | builtin source
